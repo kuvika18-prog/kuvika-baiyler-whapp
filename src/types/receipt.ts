@@ -29,15 +29,26 @@ export interface PdfMetadata {
   modificationDate: Date | null;
 }
 
-export type AuditStatus = "aprovado" | "fraude" | "suspeito";
+export type AuditStatus = "aprovado" | "fraude" | "revisao_manual" | "talao_antigo";
+
+export interface AuditSignal {
+  id: string;
+  passou: boolean;
+  peso: number;
+  scoreRisco: number;
+  evidencia: string;
+  veto?: boolean;
+  categoria?: "layout" | "estrutura" | "negocio" | "duplicidade" | "assinatura";
+}
 
 export interface AuditCertificate {
-  version: "1.1";
+  version: "2.0";
   score: number;
   status: AuditStatus;
   checked_at: string;
   findings: string[];
   warnings: string[];
+  signals: AuditSignal[];
   bank: string;
   extracted: {
     amount: number | null;

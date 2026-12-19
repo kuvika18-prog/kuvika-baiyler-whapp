@@ -5,7 +5,7 @@ const BANKS: Record<string, { code: string; name: string }> = {
   "0006": { code: "BFA", name: "Banco de Fomento Angola" },
   "0055": { code: "ATL", name: "Banco Millennium Atlântico" },
   "0051": { code: "BIC", name: "Banco BIC" },
-  "0044": { code: "OUTRO", name: "Banco Sol" },
+  "0044": { code: "SOL", name: "Banco Sol" },
   "0047": { code: "OUTRO", name: "Banco Keve" },
   "0004": { code: "OUTRO", name: "BPC" },
   "0059": { code: "OUTRO", name: "Caixa Angola" },
@@ -68,8 +68,6 @@ export function parseAngolaBankReceipt(text: string): ParsedAngolaReceipt {
   const upper = compact.toUpperCase();
   const isMulticaixaExpress = /MULTICAIXA|TRANSFER[EÊ]NCIA\s+EXPRESS|\bEMIS\b/i.test(upper);
 
-  // EMIS/BAI receipts may print the Angolan IBAN in dotted groups.
-  // Capture the complete value, then normalizeIban removes dots, spaces and hyphens.
   const rawIban = firstMatch(compact, [
     /\b(AO06(?:[.\s-]?\d){21})\b/i,
     /\bIBAN\s*[:\-]?\s*(AO\d{2}(?:[.\s-]?\d){21,27})/i,
@@ -96,8 +94,6 @@ export function parseAngolaBankReceipt(text: string): ParsedAngolaReceipt {
     /(?:Nome\s+do\s+Benefici[aá]rio|Benefici[aá]rio|Destinat[aá]rio)\s*[:\-]\s*([^\r\n]{3,80})/i,
   ]);
 
-  // Keep beneficiary and payer fields distinct. Never promote an unlabelled
-  // nine-digit value to the destination phone, as it could be the payer's phone.
   const destinationPhoneRaw = firstMatch(source, [
     /(?:N[ºo.]?\s*de\s*)?Telem[oó]vel\s+Destinat[aá]rio\s*[:\-]?\s*(\+?9[\d\s().-]{8,11})/i,
     /(?:Telefone|Telem[oó]vel|N[uú]mero\s+(?:de\s+)?(?:telefone|telem[oó]vel))\s+(?:do\s+)?Benefici[aá]rio\s*[:\-]?\s*(\+?\d[\d\s().-]{7,18})/i,
@@ -128,18 +124,15 @@ export function parseAngolaBankReceipt(text: string): ParsedAngolaReceipt {
         : "outro";
 
   return {
-    bankCode: isMulticaixaExpress ? "MCX" : bank?.code ?? "OUTRO",
-    bankName: isMulticaixaExpress
-      ? (destinationPhone ? "Multicaixa Express (Telemóvel)" : "Multicaixa Express")
-      : bank?.name ?? "Banco não identificado",
-    amount,
-    reference,
-    destinationIban,
-    destinationPhone,
-    beneficiaryName,
-    originatorName,
-    originatorPhone,
-    transactionAt,
-    paymentMethod,
+    // If the PDF contains an IBAN, the bank encoded in that IBAN takes precedence
+    // over the broad Multicaixa/EMIS channel marker.
+    bankCode: destinationIban && bank?.code ? bank.code : isMulticaixaExpress ? "MCX" : bank?.code ?? "OUTRO",
+    bankName: destinationIban && bank
+      ? bank.name
+      : isMulticaixaExpress
+        ? (destinationPhone ? "Multicaixa Express (Telemóvel)" : "Multicaixa Express")
+        : bank?.name ?? "Banco não identificado",
+    amount, reference, destinationIban, destinationPhone, beneficiaryName,
+    originatorName, originatorPhone, transactionAt, paymentMethod,
   };
 }

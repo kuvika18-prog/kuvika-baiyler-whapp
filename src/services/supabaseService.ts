@@ -21,7 +21,8 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     throw new Error(`Falha no upload do comprovativo: ${uploadError.message}`);
   }
 
-  const dbStatus = audit.status === "aprovado" ? "em_analise" : audit.status;
+  const dbStatus = audit.status === "aprovado" ? "em_analise"
+    : audit.status === "fraude" ? "fraude" : "suspeito";
   const { data, error } = await supabase.from("receipts").insert({
     company_id: context.empresaId,
     source: "whatsapp",
@@ -41,6 +42,10 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     mime_type: "application/pdf",
     file_sha256: audit.sha256,
     fraud_score: audit.score,
+    score_autenticidade: audit.score,
+    sinais_auditoria: audit.certificate.signals,
+    template_banco: audit.parsed.bankCode,
+    feedback_humano: null,
     metadata_analysis: {
       producer: audit.metadata.producer,
       creator: audit.metadata.creator,
@@ -78,7 +83,8 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
   }
 
   const eventType = audit.status === "fraude" ? "receipt_fraud_detected"
-    : audit.status === "suspeito" ? "receipt_review_required" : "receipt_received";
+    : audit.status === "revisao_manual" || audit.status === "talao_antigo"
+      ? "receipt_review_required" : "receipt_received";
   const { error: activityError } = await supabase.from("audit_logs").insert({
     company_id: context.empresaId,
     event_type: eventType,
@@ -88,7 +94,9 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
       ? "Novo comprovativo recebido e encaminhado para confirmação bancária."
       : audit.status === "fraude"
         ? "Comprovativo retido pelas verificações automáticas de segurança."
-        : "Comprovativo recebido e encaminhado para revisão da equipa.",
+        : audit.status === "talao_antigo"
+          ? "Documento íntegro, mas com mais de 48 horas; requer revisão."
+          : "Comprovativo recebido e encaminhado para revisão manual.",
     metadata: { receipt_id: data.id, score: audit.score, status: audit.status },
   });
   if (activityError) {

@@ -2,8 +2,6 @@ import pdfParse from "pdf-parse";
 
 export const MAX_RECEIPT_BYTES = 3 * 1024 * 1024;
 
-// EMIS wording is intentionally included independently of IBAN markers:
-// phone-based Multicaixa Express receipts commonly have no IBAN/AO06 field.
 const BANK_KEYWORDS = [
   "IBAN", "AO06", "MONTANTE", "KZ", "AKZ", "AOA", "OPERACAO", "TRANSACAO",
   "EMIS", "MULTICAIXA", "EXPRESS", "BENEFICIARIO", "TELEMOVEL",
@@ -35,14 +33,14 @@ export async function filterBankPdf(buffer: Buffer): Promise<DocumentFilterResul
     return count + (normalizedText.includes(normalizeForMatching(keyword)) ? 1 : 0);
   }, 0);
 
+  // Do not discard low-text PDFs here: the forensic structure signal must be
+  // able to persist a specific veto for rasterized/image-only documents.
+  if (extractedText.trim().length < 20) {
+    return { accepted: true, reason: "PDF recebido; camada de texto insuficiente será avaliada pelo motor forense.", text: extractedText, keywordCount };
+  }
   if (keywordCount < 3) {
     return { accepted: false, reason: "Conteúdo bancário insuficiente.", keywordCount };
   }
 
-  return {
-    accepted: true,
-    reason: "Documento bancário/EMIS identificado.",
-    text: extractedText,
-    keywordCount,
-  };
+  return { accepted: true, reason: "Documento bancário/EMIS identificado.", text: extractedText, keywordCount };
 }
