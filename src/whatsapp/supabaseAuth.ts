@@ -31,11 +31,7 @@ function keyId(type: string, id: string): string {
   return `${type}:${id}`;
 }
 
-/**
- * Persiste credenciais e Signal keys na tabela whatsapp_sessions.
- * O cache é isolado por empresa_id; nenhuma chave de uma empresa é
- * consultada ou escrita usando o identificador de outra.
- */
+/** Persist Baileys credentials and Signal keys, isolated by company UUID. */
 export async function useSupabaseAuthState(
   client: SupabaseClient,
   empresaId: string,
@@ -66,9 +62,7 @@ export async function useSupabaseAuthState(
 
   const keyCache = new Map<string, unknown>();
   if (stored?.keys && typeof stored.keys === "object") {
-    for (const [key, value] of Object.entries(stored.keys)) {
-      keyCache.set(key, value);
-    }
+    for (const [key, value] of Object.entries(stored.keys)) keyCache.set(key, value);
   }
 
   let writeChain: Promise<void> = Promise.resolve();
@@ -79,8 +73,6 @@ export async function useSupabaseAuthState(
       keys: Object.fromEntries(keyCache.entries()),
     };
 
-    // Serializa gravações por sessão para impedir que atualizações concorrentes
-    // sobrescrevam umas às outras com snapshots antigos.
     const currentWrite = writeChain.catch(() => undefined).then(async () => {
       const { error: upsertError } = await client.from(TABLE).upsert(
         {
@@ -88,7 +80,7 @@ export async function useSupabaseAuthState(
           auth_state: snapshot,
           updated_at: new Date().toISOString(),
         },
-        { onConflict: "empresa_id" },
+        { onConflict: "company_id" },
       );
 
       if (upsertError) {
@@ -96,7 +88,6 @@ export async function useSupabaseAuthState(
       }
     });
     writeChain = currentWrite;
-
     return currentWrite;
   };
 
@@ -106,30 +97,21 @@ export async function useSupabaseAuthState(
       ids: string[],
     ) => {
       const result: { [id: string]: SignalDataTypeMap[T] } = {};
-
       for (const id of ids) {
         const value = keyCache.get(keyId(String(type), id));
-        if (value !== undefined) {
-          result[id] = decode<SignalDataTypeMap[T]>(value);
-        }
+        if (value !== undefined) result[id] = decode<SignalDataTypeMap[T]>(value);
       }
-
       return result;
     },
     set: async (data) => {
       for (const [type, entries] of Object.entries(data)) {
         if (!entries) continue;
-
         for (const [id, value] of Object.entries(entries)) {
           const compositeKey = keyId(type, id);
-          if (value === null || value === undefined) {
-            keyCache.delete(compositeKey);
-          } else {
-            keyCache.set(compositeKey, encode(value));
-          }
+          if (value === null || value === undefined) keyCache.delete(compositeKey);
+          else keyCache.set(compositeKey, encode(value));
         }
       }
-
       await persist();
     },
   };
@@ -142,12 +124,11 @@ export async function useSupabaseAuthState(
       const { error: deleteError } = await client
         .from(TABLE)
         .delete()
-        .eq("empresa_id", empresaId);
+        .eq("company_id", empresaId);
 
       if (deleteError) {
         throw new Error(`Falha ao remover sessão WhatsApp: ${deleteError.message}`);
       }
-
       keyCache.clear();
     },
   };
