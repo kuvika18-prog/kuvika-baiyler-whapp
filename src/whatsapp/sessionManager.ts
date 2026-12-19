@@ -20,6 +20,7 @@ export interface SessionSnapshot {
   status: WhatsAppSessionStatus;
   phoneNumber: string | null;
   qrCodeDataUrl: string | null;
+  pairingCode: string | null;
   lastActivityAt: string | null;
   lastError: string | null;
 }
@@ -29,6 +30,7 @@ type ManagedSession = {
   status: WhatsAppSessionStatus;
   phoneNumber: string | null;
   qrCodeDataUrl: string | null;
+  pairingCode: string | null;
   lastActivityAt: string | null;
   lastError: string | null;
   starting: boolean;
@@ -83,6 +85,7 @@ class SessionManager {
       status: "conectando",
       phoneNumber: null,
       qrCodeDataUrl: null,
+      pairingCode: null,
       lastActivityAt: new Date().toISOString(),
       lastError: null,
       starting: true,
@@ -103,6 +106,7 @@ class SessionManager {
       if (update.qr) {
         managed.status = "aguardando_qr";
         managed.qrCodeDataUrl = null;
+        managed.pairingCode = null;
         void QRCode.toDataURL(update.qr, { errorCorrectionLevel: "M", margin: 1 })
           .then((dataUrl) => {
             if (this.sessions.get(empresaId) === managed) {
@@ -118,6 +122,7 @@ class SessionManager {
         managed.status = "conectado";
         managed.phoneNumber = socket.user?.id?.split(":")[0] ?? null;
         managed.qrCodeDataUrl = null;
+        managed.pairingCode = null;
         managed.lastError = null;
         managed.starting = false;
       }
@@ -125,6 +130,7 @@ class SessionManager {
       if (update.connection === "close") {
         managed.status = "desconectado";
         managed.qrCodeDataUrl = null;
+        managed.pairingCode = null;
         managed.starting = false;
 
         const statusCode = (update.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)
@@ -142,6 +148,25 @@ class SessionManager {
       });
     });
 
+    return this.snapshot(empresaId, managed);
+  }
+
+  async requestPairingCode(empresaId: string, phoneNumber: string): Promise<SessionSnapshot> {
+    this.assertEmpresaId(empresaId);
+    const normalized = phoneNumber.replace(/\\D/g, "");
+    if (!/^\\d{9,15}$/.test(normalized)) {
+      throw new Error("Número inválido. Use indicativo internacional e apenas dígitos.");
+    }
+    await this.connect(empresaId);
+    const managed = this.sessions.get(empresaId);
+    if (!managed) throw new Error("A sessão WhatsApp não foi inicializada.");
+    if (managed.status === "conectado") throw new Error("Esta empresa já tem uma sessão WhatsApp ligada.");
+    const code = await managed.socket.requestPairingCode(normalized);
+    managed.pairingCode = code.replace(/(.{4})/g, "$1-").replace(/-$/, "");
+    managed.qrCodeDataUrl = null;
+    managed.status = "aguardando_qr";
+    managed.lastActivityAt = new Date().toISOString();
+    await this.persistStatus(empresaId, managed);
     return this.snapshot(empresaId, managed);
   }
 
@@ -165,6 +190,7 @@ class SessionManager {
           empresa_id: empresaId,
           status: "desconectado",
           qr_code: null,
+          pairing_code: null,
           updated_at: new Date().toISOString(),
         },
         { onConflict: "empresa_id" },
@@ -182,6 +208,7 @@ class SessionManager {
         status: "desconectado",
         phoneNumber: null,
         qrCodeDataUrl: null,
+        pairingCode: null,
         lastActivityAt: null,
         lastError: null,
       };
@@ -196,6 +223,7 @@ class SessionManager {
       status: managed.status,
       phoneNumber: managed.phoneNumber,
       qrCodeDataUrl: managed.qrCodeDataUrl,
+      pairingCode: managed.pairingCode,
       lastActivityAt: managed.lastActivityAt,
       lastError: managed.lastError,
     };
@@ -209,7 +237,8 @@ class SessionManager {
           empresa_id: empresaId,
           status: managed.status,
           phone_number: managed.phoneNumber,
-          qr_code: null,
+          qr_code: managed.qrCodeDataUrl,
+          pairing_code: managed.pairingCode,
           last_activity_at: managed.lastActivityAt,
           updated_at: new Date().toISOString(),
         },
