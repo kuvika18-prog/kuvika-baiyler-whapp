@@ -13,11 +13,11 @@ type StoredAuthState = {
 };
 
 type SessionRow = {
-  empresa_id: string;
+  company_id: string;
   auth_state: StoredAuthState | null;
 };
 
-const TABLE = "whatsapp_sessions";
+const TABLE = "whatsapp_auth_state";
 
 function encode(value: unknown): unknown {
   return JSON.parse(JSON.stringify(value, BufferJSON.replacer)) as unknown;
@@ -48,8 +48,8 @@ export async function useSupabaseAuthState(
 
   const { data, error } = await client
     .from(TABLE)
-    .select("empresa_id, auth_state")
-    .eq("empresa_id", empresaId)
+    .select("company_id, auth_state")
+    .eq("company_id", empresaId)
     .maybeSingle<SessionRow>();
 
   if (error) throw new Error(`Falha ao carregar sessão WhatsApp: ${error.message}`);
@@ -84,7 +84,7 @@ export async function useSupabaseAuthState(
     const currentWrite = writeChain.catch(() => undefined).then(async () => {
       const { error: upsertError } = await client.from(TABLE).upsert(
         {
-          empresa_id: empresaId,
+          company_id: empresaId,
           auth_state: snapshot,
           updated_at: new Date().toISOString(),
         },
