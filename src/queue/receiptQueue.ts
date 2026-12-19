@@ -8,6 +8,7 @@ import { sendReceiptReply } from "../whatsapp/replyService.js";
 import type { ReceiptContext } from "../types/receipt.js";
 
 const globalQueue = new PQueue({ concurrency: 3 });
+const persistenceQueue = new PQueue({ concurrency: 1 });
 const companyQueues = new Map<string, PQueue>();
 
 function companyQueue(empresaId: string): PQueue {
@@ -33,12 +34,16 @@ export async function enqueueReceipt(buffer: Buffer, context: ReceiptContext, so
         return;
       }
       const parsed = parseAngolaBankReceipt(filtered.text);
-      const audit = await auditReceipt(workingBuffer, filtered.text, context.empresaId, parsed);
-      const receiptId = await persistReceipt(workingBuffer, context, audit, filtered.keywordCount);
-      console.info("[KUVIKA-RECEIPT] Auditoria persistida", {
-        empresaId: context.empresaId, receiptId, messageId: context.messageId, status: audit.status, score: audit.score,
+      const saved = await persistenceQueue.add(async () => {
+        const audit = await auditReceipt(workingBuffer as Buffer, filtered.text as string, context.empresaId, parsed);
+        const receiptId = await persistReceipt(workingBuffer as Buffer, context, audit, filtered.keywordCount);
+        return { audit, receiptId };
       });
-      await sendReceiptReply(socket, context, audit);
+      console.info("[KUVIKA-RECEIPT] Auditoria persistida", {
+        empresaId: context.empresaId, receiptId: saved.receiptId, messageId: context.messageId,
+        status: saved.audit.status, score: saved.audit.score,
+      });
+      await sendReceiptReply(socket, context, saved.audit);
     } catch (error) {
       console.error("[KUVIKA-QUEUE] Falha no processamento do comprovativo", {
         empresaId: context.empresaId, messageId: context.messageId, error,
