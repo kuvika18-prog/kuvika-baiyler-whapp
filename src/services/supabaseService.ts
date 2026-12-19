@@ -1,0 +1,61 @@
+import { supabase } from "../config/supabase.js";
+import type { AuditResult, ReceiptContext } from "../types/receipt.js";
+
+const BUCKET = "kuvika-receipts";
+
+export async function persistReceipt(buffer: Buffer, context: ReceiptContext, audit: AuditResult, keywordCount: number): Promise<string> {
+  const safeMessageId = context.messageId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120);
+  const path = `${context.empresaId}/whatsapp/${safeMessageId}.pdf`;
+  const { error: uploadError } = await supabase.storage.from(BUCKET).upload(path, buffer, {
+    contentType: "application/pdf", upsert: false, cacheControl: "3600",
+  });
+  if (uploadError && !/already exists|duplicate/i.test(uploadError.message)) {
+    throw new Error(`Falha no upload do comprovativo: ${uploadError.message}`);
+  }
+
+  const dbStatus = audit.status === "aprovado" ? "em_analise" : audit.status;
+  const { data, error } = await supabase.from("receipts").insert({
+    company_id: context.empresaId,
+    source: "whatsapp",
+    customer_name: audit.parsed.originatorName ?? context.pushName,
+    customer_phone: context.remoteJid,
+    bank_code: audit.parsed.bankCode,
+    payment_method: audit.parsed.paymentMethod,
+    reference: audit.parsed.reference,
+    amount: audit.parsed.amount,
+    currency_code: "AOA",
+    transaction_at: audit.parsed.transactionAt,
+    received_at: context.receivedAt,
+    status: dbStatus,
+    file_path: path,
+    file_name: context.fileName.slice(0, 255),
+    mime_type: "application/pdf",
+    file_sha256: audit.sha256,
+    fraud_score: audit.score,
+    metadata_analysis: {
+      producer: audit.metadata.producer,
+      creator: audit.metadata.creator,
+      author: audit.metadata.author,
+      creation_date: audit.metadata.creationDate?.toISOString() ?? null,
+      modification_date: audit.metadata.modificationDate?.toISOString() ?? null,
+      keyword_count: keywordCount,
+    },
+    parser_name: "kuvika-angola-bank-parser-v1",
+    certificado_auditoria: audit.certificate,
+    whatsapp_message_id: context.messageId,
+    whatsapp_remote_jid: context.remoteJid,
+    sender_push_name: context.pushName,
+    file_size_bytes: buffer.length,
+    destination_iban: audit.parsed.destinationIban,
+    originator_name: audit.parsed.originatorName,
+  }).select("id").single();
+
+  if (error) {
+    if (!/duplicate key|unique constraint/i.test(error.message)) {
+      const { error: cleanupError } = await supabase.storage.from(BUCKET).remove([path]);
+      if (cleanupError) console.error("[KUVIKA-STORAGE] Falha ao compensar upload após erro de DB", cleanupError);
+    }
+    throw new Error(`Falha ao registar comprovativo no Supabase: ${error.message}`);
+  }
+  return String(data.id);
+}
