@@ -41,7 +41,11 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     file_name: context.fileName.slice(0, 255),
     mime_type: "application/pdf",
     file_sha256: audit.sha256,
-    fraud_score: audit.score,\n    score_autenticidade: audit.score,\n    sinais_auditoria: audit.certificate.signals,\n    template_banco: audit.parsed.bankCode,\n    feedback_humano: null,
+    fraud_score: audit.score,
+    score_autenticidade: audit.score,
+    sinais_auditoria: audit.certificate.signals,
+    template_banco: audit.parsed.bankCode,
+    feedback_humano: null,
     metadata_analysis: {
       producer: audit.metadata.producer,
       creator: audit.metadata.creator,
