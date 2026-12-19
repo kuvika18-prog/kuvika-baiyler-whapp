@@ -1,6 +1,7 @@
 import * as baileys from "@whiskeysockets/baileys";
 import {
   DisconnectReason,
+  Browsers,
   type WASocket,
   type ConnectionState,
 } from "@whiskeysockets/baileys";
@@ -113,6 +114,9 @@ class SessionManager {
 
     const socket = makeWASocket({
       auth: auth.state,
+      // WhatsApp has rejected the default WEB/desktop identity in some
+      // handshake flows. Use a valid Chrome browser identity for pairing.
+      browser: Browsers.macOS("Chrome"),
       printQRInTerminal: false,
       syncFullHistory: false,
       markOnlineOnConnect: false,
@@ -182,8 +186,19 @@ class SessionManager {
         managed.pairingCode = null;
         managed.starting = false;
 
-        const statusCode = (update.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)
-          ?.output?.statusCode;
+        const disconnectError = update.lastDisconnect?.error as
+          | { message?: string; output?: { statusCode?: number; payload?: { message?: string } } }
+          | undefined;
+        const statusCode = disconnectError?.output?.statusCode;
+        managed.lastError = [
+          disconnectError?.message ?? "Ligação encerrada pelo WhatsApp.",
+          statusCode ? `HTTP ${statusCode}` : null,
+          disconnectError?.output?.payload?.message ?? null,
+        ].filter(Boolean).join(" — ");
+        logger.warn(
+          { empresaId, statusCode, disconnectMessage: managed.lastError },
+          "Ligação WhatsApp encerrada",
+        );
 
         if (statusCode === DisconnectReason.loggedOut) {
           void auth.clear().catch((error: unknown) => {
