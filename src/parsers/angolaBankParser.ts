@@ -57,7 +57,7 @@ function parseAngolaDate(value: string | null): string | null {
   if (!value) return null;
   const normalized = value.trim();
   const iso = normalized.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T]+(\d{2}:\d{2}(?::\d{2})?))?$/);
-  const dmy = normalized.match(/^(\d{2})[/-](\d{2})-(\d{4})(?:[ T]+(\d{2}:\d{2}(?::\d{2})?))?$/);
+  const dmy = normalized.match(/^(\d{2})[/-](\d{2})[/-](\d{4})(?:[ T]+(\d{2}:\d{2}(?::\d{2})?))?$/);
   if (!iso && !dmy) return null;
 
   const year = Number(iso ? iso[1] : dmy![3]);
