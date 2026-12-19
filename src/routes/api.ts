@@ -17,7 +17,7 @@ async function authenticate(req: AuthenticatedRequest, res: Response, next: Next
 
 async function authorizeCompany(userId: string, companyId: string): Promise<boolean> {
   const { data, error } = await supabase.from("company_members")
-    .select("company_id").eq("user_id", userId).eq("company_id", companyId).limit(1).maybeSingle();
+    .select("company_id").eq("user_id", userId).eq("company_id", companyId).eq("link_status", "ativo").limit(1).maybeSingle();
   if (error) throw error;
   return Boolean(data);
 }
