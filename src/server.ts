@@ -2,6 +2,7 @@ import cors from "cors";
 import express from "express";
 import helmet from "helmet";
 import { whatsappApi } from "./routes/api.js";
+import { sessionManager } from "./whatsapp/sessionManager.js";
 
 const app = express();
 const port = Number(process.env.PORT ?? 8080);
