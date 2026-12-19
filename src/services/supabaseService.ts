@@ -52,7 +52,7 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
       keyword_count: keywordCount,
       extracted_reference: audit.parsed.reference,
     },
-    parser_name: "kuvika-angola-bank-parser-v1",
+    parser_name: "kuvika-angola-bank-parser-v2",
     certificado_auditoria: audit.certificate,
     whatsapp_message_id: context.messageId,
     whatsapp_remote_jid: context.remoteJid,
