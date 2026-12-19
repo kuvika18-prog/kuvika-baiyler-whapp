@@ -40,12 +40,19 @@ export const businessInvariantsSignal: Signal = {
         .select("iban").eq("company_id", empresaId).eq("account_type", "iban").eq("is_active", true);
       if (error) throw new Error(`Falha ao consultar IBANs da empresa: ${error.message}`);
       const accounts = (data ?? []).map((row) => normalizeIban(String(row.iban ?? ""))).filter(Boolean);
+      // Older settings records may contain only the 21-digit Angolan BBAN
+      // (without the AO country/check digits). Compare that exact BBAN only
+      // after the extracted full IBAN has passed ISO 13616 validation above.
+      const angolaBban = iban.startsWith("AO") && /^AO\\d{2}\\d{21}$/.test(iban) ? iban.slice(4) : null;
       if (accounts.length === 0) {
         return { id: this.id, passou: true, peso: 0.9, scoreRisco: 0,
           evidencia: "IBAN válido; a empresa ainda não configurou IBANs de destino no painel.",
           categoria: "negocio" };
       }
-      if (!accounts.includes(iban)) {
+      const accountMatches = accounts.some((accountIban) =>
+        accountIban === iban || (angolaBban !== null && accountIban === angolaBban && /^\\d{21}$/.test(accountIban))
+      );
+      if (!accountMatches) {
         return { id: this.id, passou: false, peso: 1, scoreRisco: 1, veto: true,
           evidencia: "IBAN beneficiário não corresponde a nenhuma conta activa da empresa.", categoria: "negocio" };
       }
