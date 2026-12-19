@@ -58,6 +58,12 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
       extracted_reference: audit.parsed.reference,
       destination_phone: audit.parsed.destinationPhone,
       beneficiary_name: audit.parsed.beneficiaryName,
+      automatic_decision: {
+        status: audit.status,
+        risk: audit.certificate.score === null ? null : 100 - audit.certificate.score,
+        veto_reason: audit.certificate.signals.find((signal) => signal.veto === true)?.evidencia ?? null,
+        decided_at: audit.certificate.checked_at,
+      },
     },
     parser_name: "kuvika-angola-bank-parser-v3",
     certificado_auditoria: audit.certificate,
@@ -93,7 +99,7 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     entity_type: "receipt",
     entity_id: data.id,
     description: audit.status === "aprovado"
-      ? "Novo comprovativo recebido e encaminhado para confirmação bancária."
+      ? "Comprovativo aprovado automaticamente na análise forense; a entrada do dinheiro continua sujeita à conciliação bancária."
       : audit.status === "fraude"
         ? "Comprovativo retido pelas verificações automáticas de segurança."
         : audit.status === "talao_antigo"

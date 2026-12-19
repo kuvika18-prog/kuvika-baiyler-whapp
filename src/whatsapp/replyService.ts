@@ -2,25 +2,53 @@ import type { WASocket } from "@whiskeysockets/baileys";
 import type { AuditResult, ReceiptContext } from "../types/receipt.js";
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 function cleanName(value: string | null): string {
-  const cleaned = (value ?? "").replace(/[^\p{L}\p{M}' -]/gu, " ").replace(/\s+/g, " ").trim();
+  const cleaned = (value ?? "").replace(/[^A-Za-zÀ-ÿ' -]/g, " ").replace(/\s+/g, " ").trim();
   if (!cleaned) return "Cliente";
-  return cleaned.split(" ").slice(0, 2).join(" ");
+  const parts = cleaned.split(" ");
+  return parts.length > 2 ? `${parts[0]} ${parts[parts.length - 1]}` : parts.join(" ");
+}
+
+function formatAmount(amount: number | null): string {
+  return amount === null ? "não identificado" : `${amount.toLocaleString("pt-PT")} Kz`;
 }
 
 export async function sendReceiptReply(socket: WASocket, context: ReceiptContext, audit: AuditResult): Promise<void> {
   const cliente = cleanName(audit.parsed.originatorName ?? context.pushName);
+  const valor = formatAmount(audit.parsed.amount);
+  const referencia = audit.parsed.reference ?? "não identificada";
+  const vetoReason = audit.certificate.signals.find((signal) => signal.veto === true)?.evidencia
+    ?? "O motor forense identificou risco elevado de autenticidade.";
+
   let message: string;
   if (audit.status === "aprovado") {
-    const valor = audit.parsed.amount === null ? "não identificado" : `${audit.parsed.amount.toLocaleString("pt-PT")} Kz`;
-    const referencia = audit.parsed.reference ?? "não identificada";
-    message = `Olá, ${cliente}. Recebemos o teu comprovativo. O documento passou nas verificações automáticas da Kuvika.\nBanco: ${audit.parsed.bankName}\nValor identificado: ${valor}\nReferência: ${referencia}\nO registo segue para confirmação. Esta mensagem não representa confirmação de crédito bancário.`;
+    message = `✅ *Comprovativo Validado Automaticamente!*
+
+Olá, *${cliente}*! Recebemos e validámos o seu comprovativo via *${audit.parsed.bankName}* no valor de *${valor}* (Ref: \`${referencia}\`).
+
+O seu comprovativo foi aprovado automaticamente nas verificações de autenticidade da Kuvika. A confirmação da entrada do dinheiro continua dependente da correspondência com o movimento no extrato bancário. Obrigado pela preferência!`;
   } else if (audit.status === "fraude") {
-    message = `Olá, ${cliente}. Não foi possível aceitar automaticamente este documento. Por segurança, envia por favor o comprovativo oficial emitido pela aplicação ou instituição bancária.`;
+    message = `⚠️ *Comprovativo Não Validado*
+
+Olá! O ficheiro enviado não passou na nossa verificação automática de autenticidade ou a conta de destino não corresponde à nossa empresa.
+
+Motivo identificado: *${vetoReason}*
+
+Por favor, envie o *comprovativo oficial em PDF* gerado directamente pela aplicação Multicaixa Express ou pelo seu Internet Banking, ou aguarde o contacto da nossa equipa.`;
   } else {
-    message = `Olá, ${cliente}. Recebemos o documento e ele ficou pendente de análise pela equipa Kuvika. Entraremos em contacto após a revisão.`;
+    message = `⏳ *Comprovativo em Análise*
+
+Olá! Recebemos o seu documento no valor de *${valor}*. Como a data da operação é anterior ao período imediato ou requer conferência adicional, a nossa equipa está a validar no extrato bancário e já lhe responde.`;
   }
+
   try {
+    // Mark the exact incoming WhatsApp message as read, then show composing presence.
+    await socket.readMessages([{
+      remoteJid: context.remoteJid,
+      id: context.messageId,
+      fromMe: false,
+    }]);
     await socket.sendPresenceUpdate("composing", context.remoteJid);
     await delay(2_000);
     await socket.sendMessage(context.remoteJid, { text: message });

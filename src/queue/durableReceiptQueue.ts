@@ -94,14 +94,11 @@ async function processJob(job: ReceiptJob): Promise<void> {
   });
 
   const socket = activeSockets.get(context.empresaId);
-  if (socket) {
-    try { await sendReceiptReply(socket, context, audit); }
-    catch (error) {
-      console.error("[KUVIKA-QUEUE] Resultado persistido, mas a resposta WhatsApp falhou", {
-        empresaId: context.empresaId, messageId: context.messageId, error,
-      });
-    }
+  if (!socket) {
+    throw new Error("Sessão WhatsApp indisponível para enviar a decisão final ao cliente.");
   }
+  // Let delivery errors bubble to the durable queue so the job is retried.
+  await sendReceiptReply(socket, context, audit);
 }
 
 async function claimAndProcessOne(): Promise<boolean> {
