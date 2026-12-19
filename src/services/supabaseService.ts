@@ -4,6 +4,15 @@ import type { AuditResult, ReceiptContext } from "../types/receipt.js";
 const BUCKET = "kuvika-receipts";
 
 export async function persistReceipt(buffer: Buffer, context: ReceiptContext, audit: AuditResult, keywordCount: number): Promise<string> {
+  // Fast idempotency path: a retried queue job returns the previously committed receipt.
+  const { data: existing, error: lookupError } = await supabase.from("receipts")
+    .select("id")
+    .eq("company_id", context.empresaId)
+    .eq("whatsapp_message_id", context.messageId)
+    .maybeSingle();
+  if (lookupError) throw new Error(`Falha ao verificar idempotência do comprovativo: ${lookupError.message}`);
+  if (existing?.id) return String(existing.id);
+
   const safeMessageId = context.messageId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120);
   const path = `${context.empresaId}/whatsapp/${safeMessageId}.pdf`;
   const { error: uploadError } = await supabase.storage.from(BUCKET).upload(path, buffer, {
@@ -54,7 +63,11 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
   }).select("id").single();
 
   if (error) {
-    if (!/duplicate key|unique constraint/i.test(error.message)) {
+    if (/duplicate key|unique constraint/i.test(error.message)) {
+      const { data: duplicate } = await supabase.from("receipts").select("id")
+        .eq("company_id", context.empresaId).eq("whatsapp_message_id", context.messageId).maybeSingle();
+      if (duplicate?.id) return String(duplicate.id);
+    } else {
       const { error: cleanupError } = await supabase.storage.from(BUCKET).remove([path]);
       if (cleanupError) console.error("[KUVIKA-STORAGE] Falha ao compensar upload após erro de DB", cleanupError);
     }
