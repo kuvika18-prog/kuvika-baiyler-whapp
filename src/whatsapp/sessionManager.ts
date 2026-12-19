@@ -3,6 +3,7 @@ import {
   DisconnectReason,
   Browsers,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   type WASocket,
   type ConnectionState,
 } from "@whiskeysockets/baileys";
@@ -105,7 +106,18 @@ class SessionManager {
     }
 
     const auth = await useSupabaseAuthState(supabase, empresaId);
-    const { version } = await fetchLatestBaileysVersion();
+    let version: [number, number, number];
+    try {
+      // Na versão 7.2.x, o endpoint usado por fetchLatestBaileysVersion pode
+      // devolver uma revisão desatualizada. Preferir a revisão publicada pelo
+      // próprio WhatsApp Web e manter o helper Baileys como fallback.
+      ({ version } = await fetchLatestWaWebVersion());
+    } catch (versionError) {
+      logger.warn({ empresaId, versionError }, "Falha ao obter revisão WhatsApp Web; a usar fallback Baileys");
+      ({ version } = await fetchLatestBaileysVersion());
+    }
+    logger.info({ empresaId, waVersion: version.join(".") }, "Versão WhatsApp Web selecionada");
+
     const socket = makeWASocket({
       version,
       auth: auth.state,
