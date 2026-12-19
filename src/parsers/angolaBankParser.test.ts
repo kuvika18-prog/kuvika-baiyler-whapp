@@ -115,3 +115,36 @@ test("parses BFA recipient mobile number and labels the channel", () => {
   assert.equal(parsed.bankName, "Multicaixa Express (Telemóvel)");
   assert.equal(parsed.reference, "26788642");
 });
+
+test("parses ISO transaction date and applies Angola UTC+01 offset", () => {
+  const parsed = parseAngolaBankReceipt([
+    "BAI - MULTICAIXA EXPRESS",
+    "Data/Hora: 2026-11-19 15:28:40",
+    "Montante: 5.000,00 Kz",
+  ].join("\\n"));
+  assert.equal(parsed.transactionAt, "2026-11-19T14:28:40.000Z");
+});
+
+test("parses ISO date with seconds in BFA receipt", () => {
+  const parsed = parseAngolaBankReceipt([
+    "BFA - MULTICAIXA EXPRESS",
+    "Data da Operação: 2026-11-27 13:51:27",
+  ].join("\\n"));
+  assert.equal(parsed.transactionAt, "2026-11-27T12:51:27.000Z");
+});
+
+test("parses day-first date with seconds and Angola UTC+01 offset", () => {
+  const parsed = parseAngolaBankReceipt([
+    "MULTICAIXA EXPRESS",
+    "Data/Hora: 19/11/2026 15:28:40",
+  ].join("\\n"));
+  assert.equal(parsed.transactionAt, "2026-11-19T14:28:40.000Z");
+});
+
+test("rejects impossible transaction dates", () => {
+  const parsed = parseAngolaBankReceipt([
+    "MULTICAIXA EXPRESS",
+    "Data/Hora: 2026-02-30 15:28:40",
+  ].join("\\n"));
+  assert.equal(parsed.transactionAt, null);
+});
