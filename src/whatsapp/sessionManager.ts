@@ -187,13 +187,14 @@ class SessionManager {
     }
 
     await supabase
-      .from("whatsapp_sessions")
+      .from("whatsapp_connections")
       .upsert(
         {
-          empresa_id: empresaId,
+          company_id: empresaId,
           status: "desconectado",
-          qr_code: null,
+          qr_code_data: null,
           pairing_code: null,
+          last_activity_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         },
         { onConflict: "empresa_id" },
@@ -240,7 +241,7 @@ class SessionManager {
           empresa_id: empresaId,
           status: managed.status,
           phone_number: managed.phoneNumber,
-          qr_code: managed.qrCodeDataUrl,
+          qr_code_data: managed.qrCodeDataUrl,
           pairing_code: managed.pairingCode,
           last_activity_at: managed.lastActivityAt,
           updated_at: new Date().toISOString(),
