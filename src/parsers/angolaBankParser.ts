@@ -93,12 +93,18 @@ export function parseAngolaBankReceipt(text: string): ParsedAngolaReceipt {
     /(?:Nome\s+do\s+Benefici[aá]rio|Benefici[aá]rio|Destinat[aá]rio)\s*[:\-]\s*([^\r\n]{3,80})/i,
   ]);
 
+  // Keep beneficiary and payer fields distinct. Do not promote an unlabelled
+  // nine-digit value to the destination phone: that could accidentally match
+  // the payer's phone and bypass the company's beneficiary-account check.
+  const phoneValue = "(\\+?\\d[\\d\\s().-]{7,18})";
   const destinationPhoneRaw = firstMatch(source, [
-    /(?:Telefone|Telem[oó]vel|N[uú]mero\s+(?:de\s+)?telefone)\s+(?:do\s+)?Benefici[aá]rio\s*[:\-]?\s*(\+?\d[\d\s().-]{7,18})/i,
-    /(?:Telefone|Telem[oó]vel|N[uú]mero\s+(?:de\s+)?telefone)\s+(?:de\s+)?Destino\s*[:\-]?\s*(\+?\d[\d\s().-]{7,18})/i,
+    /(?:Telefone|Telem[oó]vel|N[uú]mero\s+(?:de\s+)?(?:telefone|telem[oó]vel))\s+(?:do\s+)?Benefici[aá]rio\s*[:\-]?\s*(\+?\d[\d\s().-]{7,18})/i,
+    /(?:Telefone|Telem[oó]vel|N[uú]mero\s+(?:de\s+)?(?:telefone|telem[oó]vel))\s+(?:de\s+)?Destino\s*[:\-]?\s*(\+?\d[\d\s().-]{7,18})/i,
     /(?:N[uú]mero\s+do\s+Benefici[aá]rio|N[ºo.]\s*Benefici[aá]rio)\s*[:\-]?\s*(\+?\d[\d\s().-]{7,18})/i,
+    /Benefici[aá]rio\s*\(\s*(?:Telefone|Telem[oó]vel)\s*\)\s*[:\-]?\s*(\+?\d[\d\s().-]{7,18})/i,
     /Benefici[aá]rio\s*[:\-]?\s*[^\r\n]{0,55}?((?:\+244\s*)?9\d(?:[\s.-]?\d){7})/i,
   ]);
+  void phoneValue;
   const destinationPhone = destinationPhoneRaw ? normalizeAngolaPhone(destinationPhoneRaw) : null;
 
   const originatorPhoneRaw = firstMatch(source, [
