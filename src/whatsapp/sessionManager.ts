@@ -12,6 +12,7 @@ import QRCode from "qrcode";
 import { supabase } from "../config/supabase.js";
 import { useSupabaseAuthState } from "./supabaseAuth.js";
 import { handleIncomingMessages } from "./messageHandler.js";
+import { acquireSessionLease, renewSessionLease, releaseSessionLease } from "./sessionLease.js";
 
 const makeWASocket = baileys.default;
 
@@ -47,6 +48,8 @@ type ManagedSession = {
   restarting: boolean;
   restartPromise: Promise<void> | null;
   pendingCredsSave: Promise<void>;
+  fencingToken: number;
+  leaseTimer: NodeJS.Timeout;
 };
 
 const logger = pino({ level: process.env.LOG_LEVEL ?? "info" });
@@ -98,6 +101,7 @@ class SessionManager {
     // Nunca deixar dois sockets vivos para a mesma empresa.
     const previous = this.sessions.get(empresaId);
     if (previous) {
+      clearInterval(previous.leaseTimer);
       previous.intentionalClose = true;
       this.sessions.delete(empresaId);
       try { previous.socket.end(undefined); } catch (error) {
@@ -106,6 +110,7 @@ class SessionManager {
       await previous.pendingCredsSave.catch(() => undefined);
     }
 
+    const fencingToken = await acquireSessionLease(empresaId);
     const auth = await useSupabaseAuthState(supabase, empresaId);
     let version: [number, number, number];
     try {
@@ -145,7 +150,21 @@ class SessionManager {
       restarting: false,
       restartPromise: null,
       pendingCredsSave: Promise.resolve(),
+      fencingToken,
+      leaseTimer: setInterval(() => {
+        void renewSessionLease(empresaId, fencingToken).then((owned) => {
+          if (owned || this.sessions.get(empresaId) !== managed) return;
+          clearInterval(managed.leaseTimer);
+          managed.intentionalClose = true;
+          this.sessions.delete(empresaId);
+          try { managed.socket.end(undefined); } catch { /* ownership already lost */ }
+          logger.error({ empresaId, fencingToken }, "Ownership distribuído da sessão foi perdido; socket encerrado");
+        }).catch((error: unknown) => {
+          logger.error({ empresaId, fencingToken, error }, "Falha temporária ao renovar ownership da sessão");
+        });
+      }, 20_000),
     };
+    managed.leaseTimer.unref?.();
     this.sessions.set(empresaId, managed);
 
     socket.ev.on("creds.update", () => {
@@ -271,6 +290,7 @@ class SessionManager {
     await managed.auth.saveCreds();
 
     if (this.sessions.get(empresaId) !== managed) return;
+    clearInterval(managed.leaseTimer);
     managed.intentionalClose = true;
     this.sessions.delete(empresaId);
     try { managed.socket.end(undefined); } catch { /* socket já encerrado pelo 515 */ }
@@ -361,6 +381,7 @@ class SessionManager {
     this.assertEmpresaId(empresaId);
     const managed = this.sessions.get(empresaId);
     if (managed) {
+      clearInterval(managed.leaseTimer);
       managed.intentionalClose = true;
       this.sessions.delete(empresaId);
       try { managed.socket.end(undefined); } catch { /* já encerrado */ }
@@ -368,6 +389,7 @@ class SessionManager {
         logger.warn({ empresaId, error }, "Falha numa gravação pendente durante desligamento manual");
       });
       if (clearCredentials) await managed.auth.clear();
+      await releaseSessionLease(empresaId, managed.fencingToken);
     } else if (clearCredentials) {
       const auth = await useSupabaseAuthState(supabase, empresaId);
       await auth.clear();
@@ -381,6 +403,11 @@ class SessionManager {
       last_activity_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     }, { onConflict: "company_id" }).throwOnError();
+  }
+
+  async shutdown(): Promise<void> {
+    const ids = [...this.sessions.keys()];
+    await Promise.allSettled(ids.map((companyId) => this.disconnect(companyId, false)));
   }
 
   getStatus(empresaId: string): SessionSnapshot {
