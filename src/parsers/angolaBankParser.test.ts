@@ -87,3 +87,31 @@ test("extracts beneficiary phone when EMIS labels it as number of mobile phone o
   ].join("\n"));
   assert.equal(inline.destinationPhone, "923456789");
 });
+
+
+test("parses dotted BAI IBAN and EMIS Transacção reference", () => {
+  const parsed = parseAngolaBankReceipt([
+    "BAI - MULTICAIXA",
+    "IBAN: AO06.0040.0000.2445.7397.1019.8",
+    "Transacção 23574585",
+    "Montante: 12.500,00 Kz",
+  ].join("\\n"));
+
+  assert.equal(parsed.destinationIban, "AO06004000002445739710198");
+  assert.equal(parsed.reference, "23574585");
+});
+
+test("parses BFA recipient mobile number and labels the channel", () => {
+  const parsed = parseAngolaBankReceipt([
+    "BFA - MULTICAIXA EXPRESS",
+    "Destinatário: JOSE CHAMUENE CAPAMBA",
+    "Nº de Telemóvel Destinatário 938 147 993",
+    "Transacção 26788642",
+    "Montante: 1.500,00 Kz",
+  ].join("\\n"));
+
+  assert.equal(parsed.destinationPhone, "938147993");
+  assert.equal(parsed.beneficiaryName, "JOSE CHAMUENE CAPAMBA");
+  assert.equal(parsed.bankName, "Multicaixa Express (Telemóvel)");
+  assert.equal(parsed.reference, "26788642");
+});
