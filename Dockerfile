@@ -2,7 +2,9 @@ FROM node:20-bookworm-slim AS build
 WORKDIR /app
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git \
-  && rm -rf /var/lib/apt/lists/*
+  && rm -rf /var/lib/apt/lists/* \
+  && git config --global url."https://github.com/".insteadOf "ssh://git@github.com/" \
+  && git config --global url."https://github.com/".insteadOf "git@github.com:"
 COPY package*.json ./
 RUN npm install --no-audit --no-fund
 COPY tsconfig.json ./
@@ -14,7 +16,9 @@ ENV NODE_ENV=production
 WORKDIR /app
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git \
-  && rm -rf /var/lib/apt/lists/*
+  && rm -rf /var/lib/apt/lists/* \
+  && git config --global url."https://github.com/".insteadOf "ssh://git@github.com/" \
+  && git config --global url."https://github.com/".insteadOf "git@github.com:"
 COPY package*.json ./
 RUN npm install --omit=dev --no-audit --no-fund
 COPY --from=build /app/dist ./dist
