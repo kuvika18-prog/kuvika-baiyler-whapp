@@ -30,7 +30,7 @@ async function readMetadata(buffer: Buffer): Promise<PdfMetadata> {
 function signalSummaries(signals: SignalResult[]): { findings: string[]; warnings: string[] } {
   return {
     findings: signals.filter((signal) => signal.passou).map((signal) => signal.evidencia),
-    warnings: signals.filter((signal) => !signal.passou && !signal.veto).map((signal) => signal.evidencia),
+    warnings: signals.filter((signal) => !signal.passou && !signal.veto && signal.peso > 0).map((signal) => signal.evidencia),
   };
 }
 
