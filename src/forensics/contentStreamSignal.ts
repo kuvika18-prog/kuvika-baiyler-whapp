@@ -38,10 +38,11 @@ export const contentStreamSignal: Signal = {
           }
         }
 
-        const moneyItems = textContent.items
-          .filter((item): item is typeof item & { str: string; fontName: string } =>
-            "str" in item && typeof item.str === "string" && /\d[\d. ]*,\d{2}/.test(item.str))
-          .map((item) => ({ text: item.str, font: item.fontName }));
+        const moneyItems = textContent.items.flatMap((item) => {
+          if (!("str" in item) || typeof item.str !== "string" ||
+              !/\\d[\\d. ]*,\\d{2}/.test(item.str)) return [];
+          return [{ text: item.str, font: "fontName" in item ? String(item.fontName) : "" }];
+        });
         if (moneyItems.some((item) => item.font) &&
             new Set(moneyItems.map((item) => item.font)).size > 1) {
           fontAnomaly = true;
