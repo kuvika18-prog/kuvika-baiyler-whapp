@@ -54,8 +54,13 @@ export async function useSupabaseAuthState(
   if (error) throw new Error(`Falha ao carregar sessão WhatsApp: ${error.message}`);
 
   const stored = data?.auth_state;
-  const creds = stored?.creds
-    ? decode<ReturnType<typeof initAuthCreds>>(stored.creds)
+  const storedCreds = stored?.creds;
+  const hasStoredCreds =
+    storedCreds !== null &&
+    typeof storedCreds === "object" &&
+    Object.keys(storedCreds).length > 0;
+  const creds = hasStoredCreds
+    ? decode<ReturnType<typeof initAuthCreds>>(storedCreds)
     : initAuthCreds();
 
   const keyCache = new Map<string, unknown>();
@@ -75,7 +80,7 @@ export async function useSupabaseAuthState(
 
     // Serializa gravações por sessão para impedir que atualizações concorrentes
     // sobrescrevam umas às outras com snapshots antigos.
-    writeChain = writeChain.then(async () => {
+    const currentWrite = writeChain.catch(() => undefined).then(async () => {
       const { error: upsertError } = await client.from(TABLE).upsert(
         {
           empresa_id: empresaId,
@@ -89,8 +94,9 @@ export async function useSupabaseAuthState(
         throw new Error(`Falha ao persistir sessão WhatsApp: ${upsertError.message}`);
       }
     });
+    writeChain = currentWrite;
 
-    return writeChain;
+    return currentWrite;
   };
 
   const keys: SignalKeyStore = {
