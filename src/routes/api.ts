@@ -60,9 +60,9 @@ async function authorizeCompany(userId: string, companyId: string): Promise<{ ro
   return data ? { role: String(data.role ?? "") } : null;
 }
 
-async function requireCompanyOwner(userId: string, companyId: string): Promise<boolean> {
+async function requireWhatsAppManager(userId: string, companyId: string): Promise<boolean> {
   const membership = await authorizeCompany(userId, companyId);
-  return membership?.role === "owner";
+  return membership?.role === "owner" || membership?.role === "manager";
 }
 
 router.use(authenticate);
@@ -76,7 +76,7 @@ router.get("/whatsapp/:companyId/status", async (req: AuthenticatedRequest, res)
     }
     const snapshot = await sessionManager.getStatus(companyId);
     // QR and pairing codes are bearer credentials: only the company owner may view them.
-    if (membership.role !== "owner") {
+    if (!["owner", "manager"].includes(membership.role)) {
       snapshot.qrCodeDataUrl = null;
       snapshot.pairingCode = null;
     }
@@ -92,7 +92,7 @@ router.post("/whatsapp/pairing-code", async (req: AuthenticatedRequest, res) => 
   const phoneNumber = typeof req.body?.phoneNumber === "string" ? req.body.phoneNumber : "";
   try {
     if (!empresaId) return res.status(400).json({ error: "empresaId é obrigatório." });
-    if (!await requireCompanyOwner(req.authUserId!, empresaId)) {
+    if (!await requireWhatsAppManager(req.authUserId!, empresaId)) {
       return res.status(403).json({ error: "A conta autenticada não tem uma associação ativa a esta empresa." });
     }
     const snapshot = await sessionManager.requestPairingCode(empresaId, phoneNumber);
