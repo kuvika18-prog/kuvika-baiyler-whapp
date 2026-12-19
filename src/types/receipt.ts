@@ -32,7 +32,7 @@ export interface PdfMetadata {
 export type AuditStatus = "aprovado" | "fraude" | "suspeito";
 
 export interface AuditCertificate {
-  version: "1.0";
+  version: "1.1";
   score: number;
   status: AuditStatus;
   checked_at: string;
