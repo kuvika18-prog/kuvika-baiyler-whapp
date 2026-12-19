@@ -4,7 +4,6 @@ import type { AuditResult, ReceiptContext } from "../types/receipt.js";
 const BUCKET = "kuvika-receipts";
 
 export async function persistReceipt(buffer: Buffer, context: ReceiptContext, audit: AuditResult, keywordCount: number): Promise<string> {
-  // Fast idempotency path: a retried queue job returns the previously committed receipt.
   const { data: existing, error: lookupError } = await supabase.from("receipts")
     .select("id")
     .eq("company_id", context.empresaId)
@@ -27,12 +26,11 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     company_id: context.empresaId,
     source: "whatsapp",
     customer_name: audit.parsed.originatorName ?? context.pushName,
-    customer_phone: audit.parsed.originatorPhone ?? context.remoteJid,
+    // Keep the WhatsApp sender separate from the payer phone extracted from the PDF.
+    customer_phone: context.remoteJid,
     bank_code: audit.parsed.bankCode,
     payment_method: audit.parsed.paymentMethod,
-    reference: audit.certificate.findings.some((finding) => finding.toLowerCase().includes("referência da operação já consta"))
-      ? null
-      : audit.parsed.reference,
+    reference: audit.parsed.reference,
     amount: audit.parsed.amount,
     currency_code: "AOA",
     transaction_at: audit.parsed.transactionAt,
@@ -51,14 +49,18 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
       modification_date: audit.metadata.modificationDate?.toISOString() ?? null,
       keyword_count: keywordCount,
       extracted_reference: audit.parsed.reference,
+      destination_phone: audit.parsed.destinationPhone,
+      beneficiary_name: audit.parsed.beneficiaryName,
     },
-    parser_name: "kuvika-angola-bank-parser-v2",
+    parser_name: "kuvika-angola-bank-parser-v3",
     certificado_auditoria: audit.certificate,
     whatsapp_message_id: context.messageId,
     whatsapp_remote_jid: context.remoteJid,
     sender_push_name: context.pushName,
     file_size_bytes: buffer.length,
     destination_iban: audit.parsed.destinationIban,
+    destination_phone: audit.parsed.destinationPhone,
+    beneficiary_name: audit.parsed.beneficiaryName,
     originator_name: audit.parsed.originatorName,
     originator_phone: audit.parsed.originatorPhone,
   }).select("id").single();
@@ -74,11 +76,9 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     }
     throw new Error(`Falha ao registar comprovativo no Supabase: ${error.message}`);
   }
-  const eventType = audit.status === "fraude"
-    ? "receipt_fraud_detected"
-    : audit.status === "suspeito"
-      ? "receipt_review_required"
-      : "receipt_received";
+
+  const eventType = audit.status === "fraude" ? "receipt_fraud_detected"
+    : audit.status === "suspeito" ? "receipt_review_required" : "receipt_received";
   const { error: activityError } = await supabase.from("audit_logs").insert({
     company_id: context.empresaId,
     event_type: eventType,
@@ -92,7 +92,7 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     metadata: { receipt_id: data.id, score: audit.score, status: audit.status },
   });
   if (activityError) {
-    console.error("[KUVIKA-AUDIT-LOG] Não foi possível registar a atividade do comprovativo", {
+    console.error("[KUVIKA-AUDIT-LOG] Não foi possível registar a actividade do comprovativo", {
       empresaId: context.empresaId, receiptId: data.id, error: activityError,
     });
   }
