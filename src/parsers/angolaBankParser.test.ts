@@ -15,7 +15,7 @@ test("parses Multicaixa Express phone beneficiary without IBAN", () => {
 
   assert.equal(parsed.paymentMethod, "multicaixa_express");
   assert.equal(parsed.bankCode, "MCX");
-  assert.equal(parsed.bankName, "Multicaixa Express");
+  assert.equal(parsed.bankName, "Multicaixa Express (Telemóvel)");
   assert.equal(parsed.originatorName, "CLIENTE DE TESTE");
   assert.equal(parsed.beneficiaryName, "LOJA EXEMPLO");
   assert.equal(parsed.destinationPhone, "923456789");
@@ -95,7 +95,7 @@ test("parses dotted BAI IBAN and EMIS Transacção reference", () => {
     "IBAN: AO06.0040.0000.2445.7397.1019.8",
     "Transacção 23574585",
     "Montante: 12.500,00 Kz",
-  ].join("\\n"));
+  ].join("\n"));
 
   assert.equal(parsed.destinationIban, "AO06004000002445739710198");
   assert.equal(parsed.reference, "23574585");
