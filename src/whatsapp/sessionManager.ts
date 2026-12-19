@@ -160,7 +160,14 @@ class SessionManager {
           try { managed.socket.end(undefined); } catch { /* ownership already lost */ }
           logger.error({ empresaId, fencingToken }, "Ownership distribuído da sessão foi perdido; socket encerrado");
         }).catch((error: unknown) => {
-          logger.error({ empresaId, fencingToken, error }, "Falha temporária ao renovar ownership da sessão");
+          // Fail closed: without confirmation of the lease, this process must not keep the socket.
+          if (this.sessions.get(empresaId) === managed) {
+            clearInterval(managed.leaseTimer);
+            managed.intentionalClose = true;
+            this.sessions.delete(empresaId);
+            try { managed.socket.end(undefined); } catch { /* socket already closed */ }
+          }
+          logger.error({ empresaId, fencingToken, error }, "Ownership não pôde ser confirmado; socket encerrado por segurança");
         });
       }, 20_000),
     };
