@@ -380,34 +380,33 @@ class SessionManager {
   async disconnect(empresaId: string, clearCredentials = false): Promise<void> {
     this.assertEmpresaId(empresaId);
     const managed = this.sessions.get(empresaId);
-    if (managed) {
-      clearInterval(managed.leaseTimer);
-      managed.intentionalClose = true;
-      this.sessions.delete(empresaId);
-      try { managed.socket.end(undefined); } catch { /* já encerrado */ }
-      await managed.pendingCredsSave.catch((error: unknown) => {
-        logger.warn({ empresaId, error }, "Falha numa gravação pendente durante desligamento manual");
-      });
-      if (clearCredentials) await managed.auth.clear();
-      await releaseSessionLease(empresaId, managed.fencingToken);
-    } else if (clearCredentials) {
-      const auth = await useSupabaseAuthState(supabase, empresaId);
-      await auth.clear();
+    const fencingToken = managed?.fencingToken ?? await acquireSessionLease(empresaId);
+    try {
+      if (managed) {
+        clearInterval(managed.leaseTimer);
+        managed.intentionalClose = true;
+        this.sessions.delete(empresaId);
+        try { managed.socket.end(undefined); } catch { /* já encerrado */ }
+        await managed.pendingCredsSave.catch((error: unknown) => {
+          logger.warn({ empresaId, error }, "Falha numa gravação pendente durante desligamento manual");
+        });
+        if (clearCredentials) await managed.auth.clear();
+      } else if (clearCredentials) {
+        const auth = await useSupabaseAuthState(supabase, empresaId);
+        await auth.clear();
+      }
+
+      await supabase.from("whatsapp_connections").upsert({
+        company_id: empresaId,
+        status: "desconectado",
+        qr_code_data: null,
+        pairing_code: null,
+        last_activity_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }, { onConflict: "company_id" }).throwOnError();
+    } finally {
+      await releaseSessionLease(empresaId, fencingToken);
     }
-
-    await supabase.from("whatsapp_connections").upsert({
-      company_id: empresaId,
-      status: "desconectado",
-      qr_code_data: null,
-      pairing_code: null,
-      last_activity_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    }, { onConflict: "company_id" }).throwOnError();
-  }
-
-  async shutdown(): Promise<void> {
-    const ids = [...this.sessions.keys()];
-    await Promise.allSettled(ids.map((companyId) => this.disconnect(companyId, false)));
   }
 
   getStatus(empresaId: string): SessionSnapshot {
@@ -434,6 +433,8 @@ class SessionManager {
 
   private async persistStatus(empresaId: string, managed: ManagedSession): Promise<void> {
     if (this.sessions.get(empresaId) !== managed) return;
+    const stillOwner = await renewSessionLease(empresaId, managed.fencingToken);
+    if (!stillOwner) return;
     await supabase.from("whatsapp_connections").upsert({
       company_id: empresaId,
       status: managed.status === "conectando" ? "aguardando_qr" : managed.status,
