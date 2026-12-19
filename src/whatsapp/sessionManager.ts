@@ -46,6 +46,22 @@ class SessionManager {
   private readonly sessions = new Map<string, ManagedSession>();
   private readonly startLocks = new Map<string, Promise<SessionSnapshot>>();
 
+  async restoreSessions(): Promise<void> {
+    const { data, error } = await supabase
+      .from("whatsapp_auth_state")
+      .select("company_id")
+      .limit(500);
+    if (error) throw new Error(`Falha ao localizar sessões WhatsApp persistidas: ${error.message}`);
+    for (const row of data ?? []) {
+      try {
+        await this.connect(row.company_id);
+        logger.info({ companyId: row.company_id }, "Sessão WhatsApp restaurada");
+      } catch (restoreError) {
+        logger.error({ companyId: row.company_id, error: restoreError }, "Falha ao restaurar sessão WhatsApp");
+      }
+    }
+  }
+
   async connect(empresaId: string): Promise<SessionSnapshot> {
     this.assertEmpresaId(empresaId);
 
