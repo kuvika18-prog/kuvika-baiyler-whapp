@@ -168,11 +168,13 @@ router.post("/webhooks/bank-alert", async (req: AuthenticatedRequest, res) => {
     if (membershipError) throw membershipError;
     if (!memberships?.length) return res.status(403).json({ error: "Não existe empresa autorizada associada a esta conta." });
     if (memberships.length !== 1) return res.status(409).json({ error: "Esta conta gere várias empresas; seleccione a empresa no Kuvika antes de activar alertas." });
+    const companyId = memberships[0]?.company_id;
+    if (typeof companyId !== "string" || !companyId) return res.status(403).json({ error: "Empresa autorizada não identificada." });
 
     const { createHash } = await import("node:crypto");
     const notificationKeyHash = createHash("sha256").update(notificationKey).digest("hex");
     const { error } = await supabase.from("bank_alert_events").insert({
-      company_id: memberships[0].company_id,
+      company_id: companyId,
       user_id: req.authUserId!,
       source_package: sourcePackage,
       event_type: eventType,
