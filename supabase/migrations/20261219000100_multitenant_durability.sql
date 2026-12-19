@@ -6,10 +6,7 @@ revoke all on schema private from public, anon, authenticated;\ngrant usage on s
 -- Pairing credentials must not be readable directly through the browser Data API.
 revoke select on public.whatsapp_connections from authenticated;
 grant select (
-  id, company_id, phone_number, status, backend_connection_id, last_connected_at,
-  messages_received, receipts_processed, updated_at, created_at, connection_method,
-  pairing_code_expires_at, last_activity_at, requested_action, action_requested_at,
-  requested_phone_number
+  company_id, phone_number, status, last_connected_at, messages_received, receipts_processed
 ) on public.whatsapp_connections to authenticated;
 
 alter table public.whatsapp_auth_state
