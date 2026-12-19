@@ -416,6 +416,11 @@ class SessionManager {
     }
   }
 
+  async shutdown(): Promise<void> {
+    const ids = [...this.sessions.keys()];
+    await Promise.allSettled(ids.map((companyId) => this.disconnect(companyId, false)));
+  }
+
   async getStatus(empresaId: string): Promise<SessionSnapshot> {
     this.assertEmpresaId(empresaId);
     const managed = this.sessions.get(empresaId);
