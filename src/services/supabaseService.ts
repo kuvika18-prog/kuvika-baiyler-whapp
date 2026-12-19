@@ -21,7 +21,8 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     throw new Error(`Falha no upload do comprovativo: ${uploadError.message}`);
   }
 
-  const dbStatus = audit.status === "aprovado" ? "em_analise" : audit.status;
+  const dbStatus = audit.status === "aprovado" ? "em_analise"
+    : audit.status === "fraude" ? "fraude" : "suspeito";
   const { data, error } = await supabase.from("receipts").insert({
     company_id: context.empresaId,
     source: "whatsapp",
@@ -40,7 +41,7 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     file_name: context.fileName.slice(0, 255),
     mime_type: "application/pdf",
     file_sha256: audit.sha256,
-    fraud_score: audit.score,
+    fraud_score: audit.score,\n    score_autenticidade: audit.score,\n    sinais_auditoria: audit.certificate.signals,\n    template_banco: audit.parsed.bankCode,\n    feedback_humano: null,
     metadata_analysis: {
       producer: audit.metadata.producer,
       creator: audit.metadata.creator,
@@ -78,7 +79,8 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
   }
 
   const eventType = audit.status === "fraude" ? "receipt_fraud_detected"
-    : audit.status === "suspeito" ? "receipt_review_required" : "receipt_received";
+    : audit.status === "revisao_manual" || audit.status === "talao_antigo"
+      ? "receipt_review_required" : "receipt_received";
   const { error: activityError } = await supabase.from("audit_logs").insert({
     company_id: context.empresaId,
     event_type: eventType,
