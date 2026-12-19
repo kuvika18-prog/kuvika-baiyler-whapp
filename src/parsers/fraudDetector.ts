@@ -106,9 +106,23 @@ export async function auditReceipt(
       findings.push("Telefone beneficiário Multicaixa Express confirmado nas contas activas da empresa.");
     }
   } else if (parsed.destinationIban) {
-    if (!isValidIban(parsed.destinationIban)) {
+    const { data, error } = await supabase.from("bank_accounts")
+      .select("iban")
+      .eq("company_id", empresaId)
+      .eq("account_type", "iban")
+      .eq("is_active", true);
+    if (error) throw new Error(`Falha ao consultar contas bancárias da empresa: ${error.message}`);
+    const accounts = (data ?? []).map((row) => String(row.iban ?? "").replace(/[\\s.-]/g, "").toUpperCase()).filter(Boolean);
+    if (accounts.length === 0) {
+      warnings.push("Conta destino não configurada no painel");
+    } else if (!isValidIban(parsed.destinationIban)) {
       fraud("O IBAN de destino não passou a validação de integridade.", 50);
+    } else if (!accounts.includes(parsed.destinationIban)) {
+      fraud("O IBAN beneficiário não corresponde às contas activas da empresa.", 55);
     } else {
+      findings.push("IBAN beneficiário conferido com a conta empresarial.");
+    }
+  } else {
       const { data, error } = await supabase.from("bank_accounts")
         .select("iban")
         .eq("company_id", empresaId)
