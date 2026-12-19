@@ -39,7 +39,7 @@ export const contentStreamSignal: Signal = {
 
         const moneyFamilies = textContent.items.flatMap((item) => {
           if (!("str" in item) || typeof item.str !== "string" ||
-              !/\\d[\\d. ]*,\\d{2}/.test(item.str) ||
+              !/\d[\d. ]*,\d{2}/.test(item.str) ||
               !("fontName" in item) || typeof item.fontName !== "string") return [];
 
           // Resolve PDF.js' internal font id to its descriptor when possible.
@@ -55,7 +55,7 @@ export const contentStreamSignal: Signal = {
             // Keep the PDF.js font id as a conservative fallback.
           }
           const family = rawName
-            .replace(/^[A-Z]{6}\\+/, "")
+            .replace(/^[A-Z]{6}\+/, "")
             .replace(/[-,_ ]?(bold|black|heavy|regular|medium|light|italic|oblique|semibold|demi|book|roman)$/i, "")
             .replace(/[^a-z0-9]/gi, "")
             .toLowerCase();
