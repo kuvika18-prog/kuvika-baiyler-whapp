@@ -56,8 +56,22 @@ export async function auditReceipt(
   if (text.trim().length < 20) fraud("Documento sem camada de texto nativa (possível imagem colada).", 60);
 
   const metadataText = [metadata.producer, metadata.creator, metadata.author].filter(Boolean).join(" ").toLowerCase();
+  // EMIS and banks can legitimately produce iText PDFs. Do not treat iText
+  // itself as an editor: only the explicit external-editor signatures below
+  // are blocked. Keep this predicate for audit visibility and future metadata rules.
+  const hasITextProducer = /\bitext\b/i.test(metadataText);
+  const hasBankSignatureMarker = /digitally\s+signed\s+by/i.test(text);
+  const hasOfficialBankMarker = /\b(?:EMIS|BAI|BFA)\b/i.test(text);
+  const timestampsMatch = Boolean(
+    metadata.creationDate && metadata.modificationDate &&
+    metadata.creationDate.getTime() === metadata.modificationDate.getTime()
+  );
+  const trustedITextProfile = hasITextProducer && timestampsMatch &&
+    (hasBankSignatureMarker || hasOfficialBankMarker);
   const matchedEditor = EDITORS.find((editor) => metadataText.includes(editor.toLowerCase()));
-  if (matchedEditor) fraud(`Metadados identificam ferramenta de edição/geração: ${matchedEditor}.`, 60);
+  if (matchedEditor && !(trustedITextProfile && /itext/i.test(matchedEditor))) {
+    fraud(`Metadados identificam ferramenta de edição/geração: ${matchedEditor}.`, 60);
+  }
 
   const eofCount = buffer.toString("latin1").match(/%%EOF/g)?.length ?? 0;
   if (eofCount !== 1) fraud(`O PDF deve conter exactamente um marcador %%EOF (encontrados: ${eofCount}).`, 45);
@@ -84,7 +98,10 @@ export async function auditReceipt(
       const authorizedPhones = (data ?? [])
         .map((row) => normalizeAngolaPhone(String(row.phone_number ?? "")))
         .filter((phone): phone is string => phone !== null);
-      if (!authorizedPhones.includes(beneficiaryPhone)) {
+      if (authorizedPhones.length === 0) {
+        // No configured account is missing configuration, not evidence of fraud.
+        warnings.push("Conta destino não configurada no painel");
+      } else if (!authorizedPhones.includes(beneficiaryPhone)) {
         fraud("Número de telefone beneficiário não corresponde à conta da empresa.", 70);
       } else {
         findings.push("Telefone beneficiário Multicaixa Express confirmado nas contas activas da empresa.");
@@ -100,15 +117,19 @@ export async function auditReceipt(
         .eq("account_type", "iban")
         .eq("is_active", true);
       if (error) throw new Error(`Falha ao consultar contas bancárias da empresa: ${error.message}`);
-      const accounts = (data ?? []).map((row) => String(row.iban ?? "").replace(/[\s.-]/g, "").toUpperCase());
-      if (!accounts.includes(parsed.destinationIban)) {
+      const accounts = (data ?? []).map((row) => String(row.iban ?? "").replace(/[\s.-]/g, "").toUpperCase()).filter(Boolean);
+      if (accounts.length === 0) {
+        warnings.push("Conta destino não configurada no painel");
+      } else if (!accounts.includes(parsed.destinationIban)) {
         fraud("O IBAN beneficiário não corresponde às contas activas da empresa.", 55);
       } else {
         findings.push("IBAN beneficiário conferido com a conta empresarial.");
       }
     }
   } else {
-    suspect("Não foi possível identificar uma conta beneficiária para conferência.", 15);
+    // Missing company configuration must not lower authenticity. Missing or
+    // malformed destination data is still surfaced for manual review.
+    warnings.push("Conta destino não configurada no painel");
   }
 
   // Global fingerprints detect reuse across all companies without returning another
