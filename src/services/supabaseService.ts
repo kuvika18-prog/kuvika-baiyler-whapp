@@ -60,5 +60,27 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     }
     throw new Error(`Falha ao registar comprovativo no Supabase: ${error.message}`);
   }
+  const eventType = audit.status === "fraude"
+    ? "receipt_fraud_detected"
+    : audit.status === "suspeito"
+      ? "receipt_review_required"
+      : "receipt_received";
+  const { error: activityError } = await supabase.from("audit_logs").insert({
+    company_id: context.empresaId,
+    event_type: eventType,
+    entity_type: "receipt",
+    entity_id: data.id,
+    description: audit.status === "aprovado"
+      ? "Novo comprovativo recebido e encaminhado para confirmação bancária."
+      : audit.status === "fraude"
+        ? "Comprovativo retido pelas verificações automáticas de segurança."
+        : "Comprovativo recebido e encaminhado para revisão da equipa.",
+    metadata: { receipt_id: data.id, score: audit.score, status: audit.status },
+  });
+  if (activityError) {
+    console.error("[KUVIKA-AUDIT-LOG] Não foi possível registar a atividade do comprovativo", {
+      empresaId: context.empresaId, receiptId: data.id, error: activityError,
+    });
+  }
   return String(data.id);
 }
