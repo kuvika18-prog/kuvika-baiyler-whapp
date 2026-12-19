@@ -23,6 +23,6 @@ export const supabase: SupabaseClient = createClient(
   {
     auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
     global: { headers: { "X-Application-Name": "kuvika-baileys-engine" } },
-    realtime: { transport: WebSocket },
+    realtime: { transport: WebSocket as unknown as typeof globalThis.WebSocket },
   },
 );
