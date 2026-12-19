@@ -9,6 +9,13 @@ export const binarySignatureSignal: Signal = {
     const match = BYTE_RANGE.exec(raw);
     if (!match) {
       ctx.assinaturaIntegra = false;
+      if (raw.includes("/ByteRange")) {
+        return {
+          id: this.id, passou: false, peso: 1, scoreRisco: 1, veto: true,
+          evidencia: "Estrutura /ByteRange inválida ou incompleta numa assinatura digital declarada.",
+          categoria: "assinatura",
+        };
+      }
       return {
         id: this.id, passou: true, peso: 0.9, scoreRisco: 0,
         evidencia: "O PDF não declara /ByteRange; não foi possível validar uma assinatura digital embutida.",
