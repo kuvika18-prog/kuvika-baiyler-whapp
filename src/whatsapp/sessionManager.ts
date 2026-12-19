@@ -409,14 +409,28 @@ class SessionManager {
     }
   }
 
-  getStatus(empresaId: string): SessionSnapshot {
+  async getStatus(empresaId: string): Promise<SessionSnapshot> {
     this.assertEmpresaId(empresaId);
     const managed = this.sessions.get(empresaId);
-    if (!managed) return {
-      empresaId, status: "desconectado", phoneNumber: null,
-      qrCodeDataUrl: null, pairingCode: null, lastActivityAt: null, lastError: null,
+    if (managed) return this.snapshot(empresaId, managed);
+
+    // Another Railway replica may own this tenant's socket. Read the shared status row.
+    const { data, error } = await supabase.from("whatsapp_connections")
+      .select("status, phone_number, qr_code_data, pairing_code, last_activity_at")
+      .eq("company_id", empresaId)
+      .maybeSingle();
+    if (error) throw new Error(`Falha ao consultar estado partilhado da sessão: ${error.message}`);
+    const status = data?.status;
+    const allowed: WhatsAppSessionStatus[] = ["conectado", "desconectado", "aguardando_qr", "conectando", "erro"];
+    return {
+      empresaId,
+      status: allowed.includes(status as WhatsAppSessionStatus) ? status as WhatsAppSessionStatus : "desconectado",
+      phoneNumber: data?.phone_number ?? null,
+      qrCodeDataUrl: data?.qr_code_data ?? null,
+      pairingCode: data?.pairing_code ?? null,
+      lastActivityAt: data?.last_activity_at ?? null,
+      lastError: null,
     };
-    return this.snapshot(empresaId, managed);
   }
 
   private snapshot(empresaId: string, managed: ManagedSession): SessionSnapshot {
