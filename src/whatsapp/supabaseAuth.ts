@@ -3,6 +3,7 @@ import {
   initAuthCreds,
   type AuthenticationState,
   type SignalKeyStore,
+  type SignalDataTypeMap,
 } from "@whiskeysockets/baileys";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -104,12 +105,12 @@ export async function useSupabaseAuthState(
       type: T,
       ids: string[],
     ) => {
-      const result: Partial<import("@whiskeysockets/baileys").SignalDataTypeMap> = {};
+      const result: Record<string, SignalDataTypeMap[T]> = {};
 
       for (const id of ids) {
         const value = keyCache.get(keyId(String(type), id));
         if (value !== undefined) {
-          (result as Record<string, unknown>)[id] = decode(value);
+          result[id] = decode<SignalDataTypeMap[T]>(value);
         }
       }
 
