@@ -71,7 +71,32 @@ class SessionManager {
         await this.connect(row.company_id);
         logger.info({ companyId: row.company_id }, "Sessão WhatsApp restaurada");
       } catch (restoreError) {
-        logger.error({ companyId: row.company_id, error: restoreError }, "Falha ao restaurar sessão WhatsApp");
+        const message = restoreError instanceof Error ? restoreError.message : String(restoreError);
+        if (message.includes("sob gestão de outra instância")) {
+          // During a rolling deploy, the previous replica may still hold its 60s lease.
+          // Retry within the lease window instead of permanently abandoning restoration.
+          let restored = false;
+          for (let attempt = 1; attempt <= 18; attempt += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 5_000));
+            try {
+              await this.connect(row.company_id);
+              logger.info({ companyId: row.company_id, attempt }, "Sessão WhatsApp restaurada após aguardar lease anterior");
+              restored = true;
+              break;
+            } catch (retryError) {
+              const retryMessage = retryError instanceof Error ? retryError.message : String(retryError);
+              if (!retryMessage.includes("sob gestão de outra instância")) {
+                logger.error({ companyId: row.company_id, err: retryError }, "Falha ao restaurar sessão WhatsApp após retry");
+                break;
+              }
+            }
+          }
+          if (!restored) {
+            logger.error({ companyId: row.company_id, err: restoreError, errorMessage: message }, "Falha ao restaurar sessão WhatsApp após aguardar lease");
+          }
+        } else {
+          logger.error({ companyId: row.company_id, err: restoreError, errorMessage: message }, "Falha ao restaurar sessão WhatsApp");
+        }
       }
     }
   }
