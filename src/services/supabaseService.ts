@@ -90,7 +90,9 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
       ? "Novo comprovativo recebido e encaminhado para confirmação bancária."
       : audit.status === "fraude"
         ? "Comprovativo retido pelas verificações automáticas de segurança."
-        : "Comprovativo recebido e encaminhado para revisão da equipa.",
+        : audit.status === "talao_antigo"
+          ? "Documento íntegro, mas com mais de 48 horas; requer revisão."
+          : "Comprovativo recebido e encaminhado para revisão manual.",
     metadata: { receipt_id: data.id, score: audit.score, status: audit.status },
   });
   if (activityError) {
