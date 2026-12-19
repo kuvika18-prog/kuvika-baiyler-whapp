@@ -71,7 +71,7 @@ export function parseAngolaBankReceipt(text: string): ParsedAngolaReceipt {
   // EMIS/BAI receipts may print the Angolan IBAN in dotted groups.
   // Capture the complete value, then normalizeIban removes dots, spaces and hyphens.
   const rawIban = firstMatch(compact, [
-    /\b(AO06(?:[.\s-]?\d){23})\b/i,
+    /\b(AO06(?:[.\s-]?\d){21})\b/i,
     /\bIBAN\s*[:\-]?\s*(AO\d{2}(?:[.\s-]?\d){21,27})/i,
     /\b(AO\d{2}(?:[.\s-]?\d){21,27})\b/i,
   ]);
