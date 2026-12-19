@@ -3,7 +3,7 @@ import type { Signal, SignalResult } from "./types.js";
 
 function amountFromLabel(text: string, label: string): number | null {
   const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const match = text.match(new RegExp(`(?:${escaped})\\s*[:\\-]?\\s*([\\d. ]+(?:,\\d{1,2})?)\\s*(?:Kz|AKZ|AOA)?`, "i"));
+  const match = text.match(new RegExp(`(?:${escaped})\\s*[:\\-]?\\s*([\d. ]+(?:,\d{1,2})?)\\s*(?:Kz|AKZ|AOA)?`, "i"));
   if (!match?.[1]) return null;
   const value = Number(match[1].replace(/\s/g, "").replace(/\.(?=\d{3}(?:\D|$))/g, "").replace(",", "."));
   return Number.isFinite(value) ? value : null;
@@ -37,20 +37,20 @@ export const businessInvariantsSignal: Signal = {
           evidencia: "O IBAN de destino não passou a validação ISO 13616 / Módulo 97.", categoria: "negocio" };
       }
       const { data, error } = await supabase.from("bank_accounts")
-        .select("iban").eq("company_id", empresaId).eq("account_type", "iban").eq("is_active", true);
+        .select("iban").eq("company_id", empresaId).eq("account_type", "iban").eq("is_active", true); // all active IBANs for this company; no primary-account filter
       if (error) throw new Error(`Falha ao consultar IBANs da empresa: ${error.message}`);
       const accounts = (data ?? []).map((row) => normalizeIban(String(row.iban ?? ""))).filter(Boolean);
       // Older settings records may contain only the 21-digit Angolan BBAN
       // (without the AO country/check digits). Compare that exact BBAN only
       // after the extracted full IBAN has passed ISO 13616 validation above.
-      const angolaBban = iban.startsWith("AO") && /^AO\\d{2}\\d{21}$/.test(iban) ? iban.slice(4) : null;
+      const angolaBban = iban.startsWith("AO") && /^AO\d{2}\d{21}$/.test(iban) ? iban.slice(4) : null;
       if (accounts.length === 0) {
         return { id: this.id, passou: true, peso: 0.9, scoreRisco: 0,
           evidencia: "IBAN válido; a empresa ainda não configurou IBANs de destino no painel.",
           categoria: "negocio" };
       }
       const accountMatches = accounts.some((accountIban) =>
-        accountIban === iban || (angolaBban !== null && accountIban === angolaBban && /^\\d{21}$/.test(accountIban))
+        accountIban === iban || (angolaBban !== null && accountIban === angolaBban && /^\d{21}$/.test(accountIban))
       );
       if (!accountMatches) {
         return { id: this.id, passou: false, peso: 1, scoreRisco: 1, veto: true,
@@ -60,7 +60,7 @@ export const businessInvariantsSignal: Signal = {
       const phone = parsed.destinationPhone ? normalizeAngolaPhone(parsed.destinationPhone) : null;
       const { data, error } = await supabase.from("bank_accounts")
         .select("phone_number").eq("company_id", empresaId)
-        .eq("account_type", "multicaixa_phone").eq("is_active", true);
+        .eq("account_type", "multicaixa_phone").eq("is_active", true); // all active Express numbers; no primary-account filter
       if (error) throw new Error(`Falha ao consultar telefones Express da empresa: ${error.message}`);
       const phones = (data ?? []).map((row) => normalizeAngolaPhone(String(row.phone_number ?? "")))
         .filter((value): value is string => value !== null);
