@@ -1,7 +1,8 @@
 FROM node:20-bookworm-slim AS build
 WORKDIR /app
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends git \
+  && apt-get install -y --no-install-recommends ca-certificates git \
+  && update-ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
   && git config --global --add url."https://github.com/".insteadOf "ssh://git@github.com/" \
   && git config --global --add url."https://github.com/".insteadOf "git@github.com:"
@@ -15,7 +16,8 @@ FROM node:20-bookworm-slim AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends git \
+  && apt-get install -y --no-install-recommends ca-certificates git \
+  && update-ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
   && git config --global --add url."https://github.com/".insteadOf "ssh://git@github.com/" \
   && git config --global --add url."https://github.com/".insteadOf "git@github.com:"
