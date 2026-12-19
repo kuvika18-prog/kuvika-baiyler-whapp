@@ -50,6 +50,13 @@ export async function enqueueReceipt(buffer: Buffer, context: ReceiptContext, so
   if (error || !jobId) {
     throw new Error(`Não foi possível registar o trabalho documental persistente: ${error?.message ?? "ID ausente"}`);
   }
+  // A replay after a completed job must not leave a new orphaned inbox object.
+  const { data: existingReceipt } = await supabase.from("receipts").select("id")
+    .eq("company_id", context.empresaId).eq("whatsapp_message_id", context.messageId).maybeSingle();
+  if (existingReceipt?.id) {
+    await supabase.storage.from(BUCKET).remove([storagePath]);
+    return;
+  }
   activeSockets.set(context.empresaId, socket);
   console.info("[KUVIKA-QUEUE] Comprovativo aceite na fila persistente", {
     empresaId: context.empresaId, messageId: context.messageId, jobId,
