@@ -68,7 +68,7 @@ export const businessInvariantsSignal: Signal = {
           categoria: "negocio" };
       }
     } else {
-      return { id: this.id, passou: false, peso: 0.45, scoreRisco: 0.45,
+      return { id: this.id, passou: false, peso: 0.65, scoreRisco: 0.5,
         evidencia: "Não foi identificado IBAN nem destino Multicaixa Express verificável.",
         categoria: "negocio" };
     }
@@ -88,7 +88,7 @@ export const businessInvariantsSignal: Signal = {
 
     const { data: profile, error: profileError } = await supabase.from("bank_profiles")
       .select("producer_esperado, regex_transacao, prefixo_iban")
-      .eq("bank_code", parsed.bankCode).eq("ativo", true).maybeSingle();
+      .eq("bank_code", parsed.bankCode === "MCX" ? "MULTICAIXA_EXPRESS" : parsed.bankCode).eq("ativo", true).maybeSingle();
     if (profileError) throw new Error(`Falha ao consultar perfil bancário: ${profileError.message}`);
     if (profile?.prefixo_iban && parsed.destinationIban &&
         !normalizeIban(parsed.destinationIban).startsWith(String(profile.prefixo_iban).replace(/\s/g, "").toUpperCase())) {
