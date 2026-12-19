@@ -311,6 +311,11 @@ class SessionManager {
     await this.connect(empresaId);
     let managed = this.sessions.get(empresaId);
     if (!managed) throw new Error("A sessão WhatsApp não foi inicializada.");
+    if (managed.restarting && managed.restartPromise) {
+      await managed.restartPromise;
+      managed = this.sessions.get(empresaId);
+      if (!managed) throw new Error("A sessão foi reiniciada. Tente solicitar o código novamente.");
+    }
     if (managed.registered || managed.auth.state.creds.registered) {
       throw new Error("Esta sessão já está registada. Desligue-a antes de pedir um novo código.");
     }
