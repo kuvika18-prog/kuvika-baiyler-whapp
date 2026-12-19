@@ -82,7 +82,7 @@ export function parseAngolaBankReceipt(text: string): ParsedAngolaReceipt {
   const amount = parseAmount(rawAmount);
 
   const reference = firstMatch(compact, [
-    /(?:ID\s*(?:da\s*)?Transa(?:ç|c)[ãa]o|N(?:[úu]mero|[ºo.]?)?\s*(?:da\s*)?Opera(?:ç|c)[ãa]o|Refer[eê]ncia|C[oó]digo\s*(?:da\s*)?Opera(?:ç|c)[ãa]o)\s*[:#\-]?\s*([A-Z0-9-]{5,40})/i,
+    /(?:ID\s*(?:da\s*)?(?:Transa(?:ç|c)[ãa]o|Opera(?:ç|c)[ãa]o)|N(?:[úu]mero|[ºo.]?)?\s*(?:da\s*)?Opera(?:ç|c)[ãa]o|Refer[eê]ncia|C[oó]digo\s*(?:da\s*)?Opera(?:ç|c)[ãa]o)\s*[:#\-]?\s*([A-Z0-9-]{5,40})/i,
     /\b(?:TRX|TXN)[- ]?([A-Z0-9-]{6,32})\b/i,
   ]);
 
