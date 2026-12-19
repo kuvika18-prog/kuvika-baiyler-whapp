@@ -21,7 +21,9 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     throw new Error(`Falha no upload do comprovativo: ${uploadError.message}`);
   }
 
-  const dbStatus = audit.status === "aprovado" ? "em_analise"
+  // Persist the automatic forensic decision using the status vocabulary
+  // consumed by the dashboard. "em_analise" is reserved for pending review.
+  const dbStatus = audit.status === "aprovado" ? "confirmado"
     : audit.status === "fraude" ? "fraude" : "suspeito";
   const { data, error } = await supabase.from("receipts").insert({
     company_id: context.empresaId,
