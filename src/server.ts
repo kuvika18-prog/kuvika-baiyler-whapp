@@ -36,4 +36,7 @@ app.get("/", (_request, response) => {
 
 app.listen(port, "0.0.0.0", () => {
   console.info(`Kuvika Baileys Engine listening on port ${port}`);
+  void sessionManager.restoreSessions().catch((error: unknown) => {
+    console.error("Falha ao restaurar sessões WhatsApp persistidas:", error);
+  });
 });
