@@ -25,5 +25,5 @@ export function parseAngolaBankReceipt(text:string):ParsedAngolaReceipt{
  const dateValue=firstMatch(compact,[/(?:Data(?:\s+da\s+opera(?:ç|c)[ãa]o)?|Data\/Hora)\s*[:\-]?\s*(\d{2}[/-]\d{2}[/-]\d{4}(?:\s+\d{2}:\d{2}(?::\d{2})?)?)/i]);
  let transactionAt:string|null=null;if(dateValue){const m=dateValue.match(/^(\d{2})[/-](\d{2})[/-](\d{4})(?:\s+(\d{2}:\d{2}(?::\d{2})?))?$/);if(m){const [,d,mo,y,t="00:00:00"]=m;const date=new Date(`${y}-${mo}-${d}T${t.length===5?t+":00":t}+01:00`);if(!Number.isNaN(date.getTime()))transactionAt=date.toISOString();}}
  const upper=compact.toUpperCase();const paymentMethod=upper.includes("MULTICAIXA")||upper.includes("EXPRESS")?"multicaixa_express":upper.includes("DEPÓSITO")||upper.includes("DEPOSITO")?"deposito":upper.includes("TRANSFER")?"transferencia":"outro";
- return {bankCode:bank?.code??"OUTRO",bankName:bank?.name??"Banco não identificado",amount,reference,destinationIban,originatorName,transactionAt,paymentMethod};
+ return {bankCode:bank?.code??"OUTRO",bankName:bank?.name??"Banco não identificado",amount,reference,destinationIban,originatorName,originatorPhone,transactionAt,paymentMethod};
 }
