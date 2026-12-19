@@ -66,3 +66,24 @@ test("keeps the existing payer phone extraction for explicitly labelled payer fi
 
   assert.equal(parsed.originatorPhone, "923456789");
 });
+
+test("extracts beneficiary phone when EMIS labels it as number of mobile phone or inline", () => {
+  const parsed = parseAngolaBankReceipt([
+    "EMIS - TRANSFERÊNCIA EXPRESS",
+    "Ordenante: CLIENTE DE TESTE",
+    "Beneficiário: LOJA EXEMPLO",
+    "Número de Telemóvel do Beneficiário: +244 923 456 789",
+    "Montante: 3.000,00 Kz",
+    "ID da Operação: OP12345678",
+  ].join("\n"));
+
+  assert.equal(parsed.paymentMethod, "multicaixa_express");
+  assert.equal(parsed.destinationPhone, "923456789");
+  assert.equal(parsed.reference, "OP12345678");
+
+  const inline = parseAngolaBankReceipt([
+    "MULTICAIXA EXPRESS",
+    "Beneficiário (Telefone): 923 456 789",
+  ].join("\n"));
+  assert.equal(inline.destinationPhone, "923456789");
+});
