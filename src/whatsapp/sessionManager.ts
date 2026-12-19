@@ -1,4 +1,5 @@
-import baileys, {
+import * as baileys from "@whiskeysockets/baileys";
+import {
   DisconnectReason,
   type WASocket,
   type ConnectionState,
@@ -37,6 +38,29 @@ type ManagedSession = {
 };
 
 const logger = pino({ level: process.env.LOG_LEVEL ?? "info" });
+
+/**
+ * NodeNext/ESM can expose Baileys' CommonJS-compatible default export as a
+ * nested module object. Resolve the callable export explicitly instead of
+ * assuming that namespace.default itself is the socket factory.
+ */
+type MakeWASocket = typeof import("@whiskeysockets/baileys").default;
+const baileysExports = baileys as unknown as {
+  makeWASocket?: unknown;
+  default?: unknown;
+};
+const nestedDefault = baileysExports.default as
+  | { default?: unknown; makeWASocket?: unknown }
+  | undefined;
+const makeWASocketCandidate =
+  baileysExports.makeWASocket ??
+  nestedDefault?.default ??
+  nestedDefault?.makeWASocket ??
+  baileysExports.default;
+if (typeof makeWASocketCandidate !== "function") {
+  throw new Error("Não foi possível resolver a função makeWASocket exportada pelo pacote Baileys.");
+}
+const makeWASocket = makeWASocketCandidate as MakeWASocket;
 
 /**
  * Uma instância Baileys por empresa. A chave do Map é o UUID imutável
@@ -86,7 +110,7 @@ class SessionManager {
   private async startSession(empresaId: string): Promise<SessionSnapshot> {
     const auth = await useSupabaseAuthState(supabase, empresaId);
 
-    const socket = (baileys as unknown as { default: (config: Record<string, unknown>) => WASocket }).default({
+    const socket = makeWASocket({
       auth: auth.state,
       printQRInTerminal: false,
       syncFullHistory: false,
