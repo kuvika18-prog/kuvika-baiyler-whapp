@@ -1,0 +1,227 @@
+import makeWASocket, {
+  DisconnectReason,
+  type WASocket,
+} from "@whiskeysockets/baileys";
+import pino from "pino";
+import QRCode from "qrcode";
+import { supabase } from "../config/supabase.js";
+import { useSupabaseAuthState } from "./supabaseAuth.js";
+
+export type WhatsAppSessionStatus =
+  | "conectado"
+  | "desconectado"
+  | "aguardando_qr"
+  | "conectando"
+  | "erro";
+
+export interface SessionSnapshot {
+  empresaId: string;
+  status: WhatsAppSessionStatus;
+  phoneNumber: string | null;
+  qrCodeDataUrl: string | null;
+  lastActivityAt: string | null;
+  lastError: string | null;
+}
+
+type ManagedSession = {
+  socket: WASocket;
+  status: WhatsAppSessionStatus;
+  phoneNumber: string | null;
+  qrCodeDataUrl: string | null;
+  lastActivityAt: string | null;
+  lastError: string | null;
+  starting: boolean;
+};
+
+const logger = pino({ level: process.env.LOG_LEVEL ?? "info" });
+
+/**
+ * Uma instância Baileys por empresa. A chave do Map é o UUID imutável
+ * empresa_id, nunca o número de telefone nem um identificador vindo do chat.
+ */
+class SessionManager {
+  private readonly sessions = new Map<string, ManagedSession>();
+  private readonly startLocks = new Map<string, Promise<SessionSnapshot>>();
+
+  async connect(empresaId: string): Promise<SessionSnapshot> {
+    this.assertEmpresaId(empresaId);
+
+    const existing = this.sessions.get(empresaId);
+    if (existing && existing.status !== "desconectado" && existing.status !== "erro") {
+      return this.snapshot(empresaId, existing);
+    }
+
+    const inFlight = this.startLocks.get(empresaId);
+    if (inFlight) return inFlight;
+
+    const startPromise = this.startSession(empresaId);
+    this.startLocks.set(empresaId, startPromise);
+
+    try {
+      return await startPromise;
+    } finally {
+      this.startLocks.delete(empresaId);
+    }
+  }
+
+  private async startSession(empresaId: string): Promise<SessionSnapshot> {
+    const auth = await useSupabaseAuthState(supabase, empresaId);
+
+    const socket = makeWASocket({
+      auth: auth.state,
+      printQRInTerminal: false,
+      syncFullHistory: false,
+      markOnlineOnConnect: false,
+      logger: logger.child({ empresaId }),
+      shouldIgnoreJid: (jid) =>
+        jid === "status@broadcast" || jid.endsWith("@g.us"),
+    });
+
+    const managed: ManagedSession = {
+      socket,
+      status: "conectando",
+      phoneNumber: null,
+      qrCodeDataUrl: null,
+      lastActivityAt: new Date().toISOString(),
+      lastError: null,
+      starting: true,
+    };
+
+    this.sessions.set(empresaId, managed);
+
+    socket.ev.on("creds.update", () => {
+      void auth.saveCreds().catch((error: unknown) => {
+        managed.lastError = error instanceof Error ? error.message : "Erro ao guardar credenciais.";
+        logger.error({ empresaId, err: managed.lastError }, "Falha ao persistir credenciais Baileys");
+      });
+    });
+
+    socket.ev.on("connection.update", (update) => {
+      managed.lastActivityAt = new Date().toISOString();
+
+      if (update.qr) {
+        managed.status = "aguardando_qr";
+        managed.qrCodeDataUrl = null;
+        void QRCode.toDataURL(update.qr, { errorCorrectionLevel: "M", margin: 1 })
+          .then((dataUrl) => {
+            if (this.sessions.get(empresaId) === managed) {
+              managed.qrCodeDataUrl = dataUrl;
+            }
+          })
+          .catch((error: unknown) => {
+            managed.lastError = error instanceof Error ? error.message : "Falha ao gerar QR Code.";
+          });
+      }
+
+      if (update.connection === "open") {
+        managed.status = "conectado";
+        managed.phoneNumber = socket.user?.id?.split(":")[0] ?? null;
+        managed.qrCodeDataUrl = null;
+        managed.lastError = null;
+        managed.starting = false;
+      }
+
+      if (update.connection === "close") {
+        managed.status = "desconectado";
+        managed.qrCodeDataUrl = null;
+        managed.starting = false;
+
+        const statusCode = (update.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)
+          ?.output?.statusCode;
+
+        if (statusCode === DisconnectReason.loggedOut) {
+          void auth.clear().catch((error: unknown) => {
+            logger.error({ empresaId, error }, "Falha ao limpar sessão terminada");
+          });
+        }
+      }
+
+      void this.persistStatus(empresaId, managed).catch((error: unknown) => {
+        logger.error({ empresaId, error }, "Falha ao atualizar estado da sessão");
+      });
+    });
+
+    return this.snapshot(empresaId, managed);
+  }
+
+  async disconnect(empresaId: string, clearCredentials = false): Promise<void> {
+    this.assertEmpresaId(empresaId);
+    const managed = this.sessions.get(empresaId);
+    if (!managed) return;
+
+    managed.socket.end(undefined);
+    this.sessions.delete(empresaId);
+
+    if (clearCredentials) {
+      const auth = await useSupabaseAuthState(supabase, empresaId);
+      await auth.clear();
+    }
+
+    await supabase
+      .from("whatsapp_sessions")
+      .upsert(
+        {
+          empresa_id: empresaId,
+          status: "desconectado",
+          qr_code: null,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "empresa_id" },
+      )
+      .throwOnError();
+  }
+
+  getStatus(empresaId: string): SessionSnapshot {
+    this.assertEmpresaId(empresaId);
+    const managed = this.sessions.get(empresaId);
+
+    if (!managed) {
+      return {
+        empresaId,
+        status: "desconectado",
+        phoneNumber: null,
+        qrCodeDataUrl: null,
+        lastActivityAt: null,
+        lastError: null,
+      };
+    }
+
+    return this.snapshot(empresaId, managed);
+  }
+
+  private snapshot(empresaId: string, managed: ManagedSession): SessionSnapshot {
+    return {
+      empresaId,
+      status: managed.status,
+      phoneNumber: managed.phoneNumber,
+      qrCodeDataUrl: managed.qrCodeDataUrl,
+      lastActivityAt: managed.lastActivityAt,
+      lastError: managed.lastError,
+    };
+  }
+
+  private async persistStatus(empresaId: string, managed: ManagedSession): Promise<void> {
+    await supabase
+      .from("whatsapp_sessions")
+      .upsert(
+        {
+          empresa_id: empresaId,
+          status: managed.status,
+          phone_number: managed.phoneNumber,
+          qr_code: null,
+          last_activity_at: managed.lastActivityAt,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "empresa_id" },
+      )
+      .throwOnError();
+  }
+
+  private assertEmpresaId(empresaId: string): void {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(empresaId)) {
+      throw new Error("empresa_id inválido: é necessário um UUID.");
+    }
+  }
+}
+
+export const sessionManager = new SessionManager();
