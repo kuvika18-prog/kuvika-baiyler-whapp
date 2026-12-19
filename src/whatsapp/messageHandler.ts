@@ -52,7 +52,14 @@ export async function handleIncomingMessages(empresaId:string,socket:WASocket,me
     fileName:typeof document.fileName==="string"?document.fileName:"comprovativo.pdf",receivedAt:new Date().toISOString(),
    };
    console.info("[KUVIKA-PDF] PDF descarregado e encaminhado para fila",{empresaId,messageId,size:buffer.length});
-   void enqueueReceipt(buffer,context,socket).catch(error=>console.error("[KUVIKA-QUEUE] Falha ao enfileirar PDF",{empresaId,messageId,error}));
+   void enqueueReceipt(buffer,context,socket).then(async()=>{
+    await socket.sendMessage(remoteJid,{text:"Recebemos o teu comprovativo PDF. O documento foi guardado e está em processamento. Esta mensagem ainda não confirma a entrada do pagamento."});
+   }).catch(async error=>{
+    console.error("[KUVIKA-QUEUE] Falha ao enfileirar PDF",{empresaId,messageId,error});
+    await socket.sendMessage(remoteJid,{text:"Não conseguimos guardar o teu comprovativo neste momento. Por favor, tenta enviá-lo novamente mais tarde."}).catch(replyError=>{
+     console.error("[KUVIKA-WHATSAPP] Falha ao informar que o comprovativo não foi guardado",{empresaId,messageId,err:replyError});
+    });
+   });
   }catch(error){console.error("[KUVIKA-PDF] Falha ao descarregar PDF WhatsApp",{empresaId,messageId,error});}
  }
 }
