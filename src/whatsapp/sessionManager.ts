@@ -1,6 +1,9 @@
-import makeWASocket, {
+import * as baileys from "@whiskeysockets/baileys";
+import {
   DisconnectReason,
   Browsers,
+  fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   type WASocket,
   type ConnectionState,
 } from "@whiskeysockets/baileys";
@@ -8,6 +11,8 @@ import pino from "pino";
 import QRCode from "qrcode";
 import { supabase } from "../config/supabase.js";
 import { useSupabaseAuthState } from "./supabaseAuth.js";
+
+const makeWASocket = baileys.default;
 
 export type WhatsAppSessionStatus =
   | "conectado"
@@ -28,22 +33,24 @@ export interface SessionSnapshot {
 
 type ManagedSession = {
   socket: WASocket;
+  auth: Awaited<ReturnType<typeof useSupabaseAuthState>>;
   status: WhatsAppSessionStatus;
   phoneNumber: string | null;
   qrCodeDataUrl: string | null;
   pairingCode: string | null;
   lastActivityAt: string | null;
   lastError: string | null;
-  starting: boolean;
   connectionReady: boolean;
+  registered: boolean;
+  intentionalClose: boolean;
+  restarting: boolean;
+  restartPromise: Promise<void> | null;
+  pendingCredsSave: Promise<void>;
 };
 
 const logger = pino({ level: process.env.LOG_LEVEL ?? "info" });
+const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/**
- * Uma instância Baileys por empresa. A chave do Map é o UUID imutável
- * empresa_id, nunca o número de telefone nem um identificador vindo do chat.
- */
 class SessionManager {
   private readonly sessions = new Map<string, ManagedSession>();
   private readonly startLocks = new Map<string, Promise<SessionSnapshot>>();
@@ -54,6 +61,7 @@ class SessionManager {
       .select("company_id")
       .limit(500);
     if (error) throw new Error(`Falha ao localizar sessões WhatsApp persistidas: ${error.message}`);
+
     for (const row of data ?? []) {
       try {
         await this.connect(row.company_id);
@@ -68,7 +76,8 @@ class SessionManager {
     this.assertEmpresaId(empresaId);
 
     const existing = this.sessions.get(empresaId);
-    if (existing && existing.status !== "desconectado" && existing.status !== "erro") {
+    if (existing && !existing.intentionalClose &&
+        existing.status !== "desconectado" && existing.status !== "erro") {
       return this.snapshot(empresaId, existing);
     }
 
@@ -77,73 +86,96 @@ class SessionManager {
 
     const startPromise = this.startSession(empresaId);
     this.startLocks.set(empresaId, startPromise);
-
     try {
       return await startPromise;
     } finally {
-      this.startLocks.delete(empresaId);
+      if (this.startLocks.get(empresaId) === startPromise) this.startLocks.delete(empresaId);
     }
   }
 
   private async startSession(empresaId: string): Promise<SessionSnapshot> {
+    // Nunca deixar dois sockets vivos para a mesma empresa.
+    const previous = this.sessions.get(empresaId);
+    if (previous) {
+      previous.intentionalClose = true;
+      this.sessions.delete(empresaId);
+      try { previous.socket.end(undefined); } catch (error) {
+        logger.warn({ empresaId, error }, "Erro ao fechar socket WhatsApp anterior");
+      }
+      await previous.pendingCredsSave.catch(() => undefined);
+    }
+
     const auth = await useSupabaseAuthState(supabase, empresaId);
+    let version: [number, number, number];
+    try {
+      // Na versão 7.2.x, o endpoint usado por fetchLatestBaileysVersion pode
+      // devolver uma revisão desatualizada. Preferir a revisão publicada pelo
+      // próprio WhatsApp Web e manter o helper Baileys como fallback.
+      ({ version } = await fetchLatestWaWebVersion());
+    } catch (versionError) {
+      logger.warn({ empresaId, versionError }, "Falha ao obter revisão WhatsApp Web; a usar fallback Baileys");
+      ({ version } = await fetchLatestBaileysVersion());
+    }
+    logger.info({ empresaId, waVersion: version.join(".") }, "Versão WhatsApp Web selecionada");
 
     const socket = makeWASocket({
+      version,
       auth: auth.state,
-      // WhatsApp has rejected the default WEB/desktop identity in some
-      // handshake flows. Use a valid Chrome browser identity for pairing.
-      browser: Browsers.macOS("Chrome"),
+      browser: Browsers.ubuntu("Chrome"),
       printQRInTerminal: false,
       syncFullHistory: false,
       markOnlineOnConnect: false,
       logger: logger.child({ empresaId }),
-      shouldIgnoreJid: (jid: string) =>
-        jid === "status@broadcast" || jid.endsWith("@g.us"),
+      shouldIgnoreJid: (jid: string) => jid === "status@broadcast" || jid.endsWith("@g.us"),
     });
 
     const managed: ManagedSession = {
       socket,
+      auth,
       status: "conectando",
       phoneNumber: null,
       qrCodeDataUrl: null,
       pairingCode: null,
       lastActivityAt: new Date().toISOString(),
       lastError: null,
-      starting: true,
       connectionReady: false,
+      registered: auth.state.creds.registered === true,
+      intentionalClose: false,
+      restarting: false,
+      restartPromise: null,
+      pendingCredsSave: Promise.resolve(),
     };
-
     this.sessions.set(empresaId, managed);
 
     socket.ev.on("creds.update", () => {
-      void auth.saveCreds().catch((error: unknown) => {
+      const save = auth.saveCreds();
+      managed.pendingCredsSave = save;
+      void save.catch((error: unknown) => {
         managed.lastError = error instanceof Error ? error.message : "Erro ao guardar credenciais.";
         logger.error({ empresaId, err: managed.lastError }, "Falha ao persistir credenciais Baileys");
       });
     });
 
     socket.ev.on("connection.update", (update: Partial<ConnectionState>) => {
+      // Ignorar eventos atrasados de sockets substituídos ou fechados intencionalmente.
+      if (this.sessions.get(empresaId) !== managed || managed.intentionalClose) return;
       managed.lastActivityAt = new Date().toISOString();
 
-      if (update.connection === "connecting" || update.qr) {
-        managed.connectionReady = true;
-      }
+      if (update.connection === "connecting" || update.qr) managed.connectionReady = true;
 
       if (update.qr) {
         managed.status = "aguardando_qr";
         managed.qrCodeDataUrl = null;
         managed.pairingCode = null;
         void QRCode.toDataURL(update.qr, { errorCorrectionLevel: "M", margin: 1 })
-          .then((dataUrl) => {
-            if (this.sessions.get(empresaId) === managed) {
-              managed.qrCodeDataUrl = dataUrl;
-              void this.persistStatus(empresaId, managed).catch((error: unknown) => {
-                logger.error({ empresaId, error }, "Falha ao persistir QR Code");
-              });
-            }
+          .then(async (dataUrl) => {
+            if (this.sessions.get(empresaId) !== managed) return;
+            managed.qrCodeDataUrl = dataUrl;
+            await this.persistStatus(empresaId, managed);
           })
           .catch((error: unknown) => {
             managed.lastError = error instanceof Error ? error.message : "Falha ao gerar QR Code.";
+            logger.error({ empresaId, error }, "Falha ao gerar/persistir QR Code");
           });
       }
 
@@ -153,34 +185,63 @@ class SessionManager {
         managed.qrCodeDataUrl = null;
         managed.pairingCode = null;
         managed.lastError = null;
-        managed.starting = false;
+        managed.registered = true;
+        void auth.saveCreds().then(() => this.persistStatus(empresaId, managed)).catch((error: unknown) => {
+          logger.error({ empresaId, error }, "Falha ao finalizar persistência da sessão conectada");
+        });
+        return;
       }
 
       if (update.connection === "close") {
-        managed.status = "desconectado";
-        managed.qrCodeDataUrl = null;
-        managed.pairingCode = null;
-        managed.starting = false;
-
         const disconnectError = update.lastDisconnect?.error as
           | { message?: string; output?: { statusCode?: number; payload?: { message?: string } } }
           | undefined;
         const statusCode = disconnectError?.output?.statusCode;
-        managed.lastError = [
+        const reason = [
           disconnectError?.message ?? "Ligação encerrada pelo WhatsApp.",
           statusCode ? `HTTP ${statusCode}` : null,
           disconnectError?.output?.payload?.message ?? null,
         ].filter(Boolean).join(" — ");
-        logger.warn(
-          { empresaId, statusCode, disconnectMessage: managed.lastError },
-          "Ligação WhatsApp encerrada",
-        );
 
-        if (statusCode === DisconnectReason.loggedOut) {
-          void auth.clear().catch((error: unknown) => {
-            logger.error({ empresaId, error }, "Falha ao limpar sessão terminada");
-          });
+        // 515 é um pedido do WhatsApp para recriar o socket, não logout.
+        // Preservar credenciais e reconectar imediatamente com o estado já gravado.
+        if (statusCode === DisconnectReason.restartRequired) {
+          if (!managed.restarting) {
+            managed.restarting = true;
+            managed.lastError = null;
+            managed.status = "conectando";
+            managed.qrCodeDataUrl = null;
+            managed.pairingCode = null;
+            managed.restartPromise = this.restartAfter515(empresaId, managed);
+            void managed.restartPromise.catch((error: unknown) => {
+              logger.error({ empresaId, error }, "Falha na reconexão automática após HTTP 515");
+              if (this.sessions.get(empresaId) === managed) {
+                managed.status = "erro";
+                managed.lastError = error instanceof Error ? error.message : "Falha ao reiniciar sessão WhatsApp.";
+                void this.persistStatus(empresaId, managed).catch(() => undefined);
+              }
+            });
+          }
+          return;
         }
+
+        managed.status = "desconectado";
+        managed.qrCodeDataUrl = null;
+        managed.pairingCode = null;
+        managed.lastError = reason;
+        logger.warn({ empresaId, statusCode, disconnectMessage: reason }, "Ligação WhatsApp encerrada");
+
+        // Só remover credenciais quando o WhatsApp rejeitar a autenticação.
+        if (statusCode === DisconnectReason.loggedOut || statusCode === 403) {
+          void managed.pendingCredsSave
+            .catch(() => undefined)
+            .then(() => auth.clear())
+            .catch((error: unknown) => logger.error({ empresaId, error }, "Falha ao limpar credenciais rejeitadas"));
+        }
+        void this.persistStatus(empresaId, managed).catch((error: unknown) => {
+          logger.error({ empresaId, error }, "Falha ao persistir encerramento da sessão");
+        });
+        return;
       }
 
       void this.persistStatus(empresaId, managed).catch((error: unknown) => {
@@ -191,13 +252,32 @@ class SessionManager {
     return this.snapshot(empresaId, managed);
   }
 
-  private waitForConnectionReady(
-    empresaId: string,
-    managed: ManagedSession,
-    timeoutMs: number,
-  ): Promise<void> {
-    if (managed.connectionReady) return Promise.resolve();
+  private async restartAfter515(empresaId: string, managed: ManagedSession): Promise<void> {
+    // O EventEmitter do Baileys não aguarda listeners async: esperar explicitamente
+    // a gravação em curso e forçar uma última gravação antes de recarregar do Supabase.
+    await managed.pendingCredsSave.catch((error: unknown) => {
+      logger.warn({ empresaId, error }, "Uma gravação de credenciais falhou antes do 515; será tentada novamente");
+    });
+    await managed.auth.saveCreds();
 
+    if (this.sessions.get(empresaId) !== managed) return;
+    managed.intentionalClose = true;
+    this.sessions.delete(empresaId);
+    try { managed.socket.end(undefined); } catch { /* socket já encerrado pelo 515 */ }
+
+    const inFlight = this.startLocks.get(empresaId);
+    if (inFlight) await inFlight.catch(() => undefined);
+    const restart = this.startSession(empresaId);
+    this.startLocks.set(empresaId, restart);
+    try {
+      await restart;
+    } finally {
+      if (this.startLocks.get(empresaId) === restart) this.startLocks.delete(empresaId);
+    }
+  }
+
+  private waitForConnectionReady(managed: ManagedSession, timeoutMs: number): Promise<void> {
+    if (managed.connectionReady) return Promise.resolve();
     return new Promise((resolve, reject) => {
       const cleanup = () => {
         clearTimeout(timer);
@@ -210,20 +290,17 @@ class SessionManager {
           resolve();
         } else if (update.connection === "close") {
           cleanup();
-          const error = update.lastDisconnect?.error;
-          reject(error instanceof Error ? error : new Error("A ligação ao WhatsApp foi encerrada antes do emparelhamento."));
+          reject(update.lastDisconnect?.error instanceof Error
+            ? update.lastDisconnect.error
+            : new Error("A ligação ao WhatsApp foi encerrada antes do emparelhamento."));
         }
       };
       const timer = setTimeout(() => {
         cleanup();
         reject(new Error("O WhatsApp não abriu o canal de ligação a tempo. Tente novamente."));
       }, timeoutMs);
-
       managed.socket.ev.on("connection.update", onUpdate);
-      if (managed.connectionReady) {
-        cleanup();
-        resolve();
-      }
+      if (managed.connectionReady) { cleanup(); resolve(); }
     });
   }
 
@@ -233,17 +310,36 @@ class SessionManager {
     if (!/^\d{9,15}$/.test(normalized)) {
       throw new Error("Número inválido. Use indicativo internacional e apenas dígitos.");
     }
+
     await this.connect(empresaId);
-    const managed = this.sessions.get(empresaId);
+    let managed = this.sessions.get(empresaId);
     if (!managed) throw new Error("A sessão WhatsApp não foi inicializada.");
+    if (managed.restarting && managed.restartPromise) {
+      await managed.restartPromise;
+      managed = this.sessions.get(empresaId);
+      if (!managed) throw new Error("A sessão foi reiniciada. Tente solicitar o código novamente.");
+    }
+    if (managed.registered || managed.auth.state.creds.registered) {
+      throw new Error("Esta sessão já está registada. Desligue-a antes de pedir um novo código.");
+    }
     if (managed.status === "conectado") throw new Error("Esta empresa já tem uma sessão WhatsApp ligada.");
 
-    // Baileys creates the socket before its WebSocket transport is ready.
-    // Calling requestPairingCode immediately can fail with 428 "Connection Closed".
-    // Wait until Baileys emits its connecting/QR update before sending the pairing IQ.
-    await this.waitForConnectionReady(empresaId, managed, 15_000);
-    const code = await managed.socket.requestPairingCode(normalized);
-    managed.pairingCode = code.replace(/(.{4})/g, "$1-").replace(/-$/, "");
+    await this.waitForConnectionReady(managed, 15_000);
+    await delay(1_800);
+    // Confirmar que o socket não foi trocado durante a espera.
+    if (this.sessions.get(empresaId) !== managed) {
+      managed = this.sessions.get(empresaId);
+      if (!managed) throw new Error("A sessão foi reiniciada. Tente solicitar o código novamente.");
+      if (managed.registered || managed.auth.state.creds.registered) {
+        throw new Error("Esta sessão já está registada.");
+      }
+      await this.waitForConnectionReady(managed, 15_000);
+    }
+
+    const rawCode = await managed.socket.requestPairingCode(normalized);
+    const compactCode = rawCode.replace(/[^A-Z0-9]/gi, "").toUpperCase();
+    if (compactCode.length !== 8) throw new Error("O WhatsApp devolveu um código de emparelhamento inválido.");
+    managed.pairingCode = `${compactCode.slice(0, 4)}-${compactCode.slice(4)}`;
     managed.qrCodeDataUrl = null;
     managed.status = "aguardando_qr";
     managed.lastActivityAt = new Date().toISOString();
@@ -254,48 +350,36 @@ class SessionManager {
   async disconnect(empresaId: string, clearCredentials = false): Promise<void> {
     this.assertEmpresaId(empresaId);
     const managed = this.sessions.get(empresaId);
-    if (!managed) return;
-
-    managed.socket.end(undefined);
-    this.sessions.delete(empresaId);
-
-    if (clearCredentials) {
+    if (managed) {
+      managed.intentionalClose = true;
+      this.sessions.delete(empresaId);
+      try { managed.socket.end(undefined); } catch { /* já encerrado */ }
+      await managed.pendingCredsSave.catch((error: unknown) => {
+        logger.warn({ empresaId, error }, "Falha numa gravação pendente durante desligamento manual");
+      });
+      if (clearCredentials) await managed.auth.clear();
+    } else if (clearCredentials) {
       const auth = await useSupabaseAuthState(supabase, empresaId);
       await auth.clear();
     }
 
-    await supabase
-      .from("whatsapp_connections")
-      .upsert(
-        {
-          company_id: empresaId,
-          status: "desconectado",
-          qr_code_data: null,
-          pairing_code: null,
-          last_activity_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "company_id" },
-      )
-      .throwOnError();
+    await supabase.from("whatsapp_connections").upsert({
+      company_id: empresaId,
+      status: "desconectado",
+      qr_code_data: null,
+      pairing_code: null,
+      last_activity_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    }, { onConflict: "company_id" }).throwOnError();
   }
 
   getStatus(empresaId: string): SessionSnapshot {
     this.assertEmpresaId(empresaId);
     const managed = this.sessions.get(empresaId);
-
-    if (!managed) {
-      return {
-        empresaId,
-        status: "desconectado",
-        phoneNumber: null,
-        qrCodeDataUrl: null,
-        pairingCode: null,
-        lastActivityAt: null,
-        lastError: null,
-      };
-    }
-
+    if (!managed) return {
+      empresaId, status: "desconectado", phoneNumber: null,
+      qrCodeDataUrl: null, pairingCode: null, lastActivityAt: null, lastError: null,
+    };
     return this.snapshot(empresaId, managed);
   }
 
@@ -312,22 +396,17 @@ class SessionManager {
   }
 
   private async persistStatus(empresaId: string, managed: ManagedSession): Promise<void> {
-    await supabase
-      .from("whatsapp_connections")
-      .upsert(
-        {
-          company_id: empresaId,
-          status: managed.status === "conectando" ? "aguardando_qr" : managed.status,
-          phone_number: managed.phoneNumber,
-          qr_code_data: managed.qrCodeDataUrl,
-          pairing_code: managed.pairingCode,
-          last_activity_at: managed.lastActivityAt,
-          last_connected_at: managed.status === "conectado" ? managed.lastActivityAt : undefined,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: "company_id" },
-      )
-      .throwOnError();
+    if (this.sessions.get(empresaId) !== managed) return;
+    await supabase.from("whatsapp_connections").upsert({
+      company_id: empresaId,
+      status: managed.status === "conectando" ? "aguardando_qr" : managed.status,
+      phone_number: managed.phoneNumber,
+      qr_code_data: managed.qrCodeDataUrl,
+      pairing_code: managed.pairingCode,
+      last_activity_at: managed.lastActivityAt,
+      last_connected_at: managed.status === "conectado" ? managed.lastActivityAt : undefined,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: "company_id" }).throwOnError();
   }
 
   private assertEmpresaId(empresaId: string): void {

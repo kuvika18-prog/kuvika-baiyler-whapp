@@ -75,6 +75,22 @@ router.get("/whatsapp/:companyId/status", async (req: AuthenticatedRequest, res)
   }
 });
 
+router.post("/whatsapp/pairing-code", async (req: AuthenticatedRequest, res) => {
+  const empresaId = typeof req.body?.empresaId === "string" ? req.body.empresaId : "";
+  const phoneNumber = typeof req.body?.phoneNumber === "string" ? req.body.phoneNumber : "";
+  try {
+    if (!empresaId) return res.status(400).json({ error: "empresaId é obrigatório." });
+    if (!await authorizeCompany(req.authUserId!, empresaId)) {
+      return res.status(403).json({ error: "A conta autenticada não tem uma associação ativa a esta empresa." });
+    }
+    const snapshot = await sessionManager.requestPairingCode(empresaId, phoneNumber);
+    return res.status(200).json(snapshot);
+  } catch (error) {
+    logger.error({ error: errorDetails(error), empresaId, userId: req.authUserId }, "Falha ao solicitar código de emparelhamento WhatsApp");
+    return res.status(400).json({ error: error instanceof Error ? error.message : "Não foi possível gerar o código de emparelhamento." });
+  }
+});
+
 router.post("/whatsapp/:companyId/connect", async (req: AuthenticatedRequest, res) => {
   const companyId = String(req.params.companyId);
   try {
