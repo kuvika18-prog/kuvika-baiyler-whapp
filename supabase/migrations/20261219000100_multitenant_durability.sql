@@ -1,7 +1,7 @@
 -- KUVIKA: multi-tenant session ownership and durable receipt processing.
 -- Apply only after configuring WHATSAPP_AUTH_ENCRYPTION_KEY on the backend.
 create schema if not exists private;
-revoke all on schema private from public, anon, authenticated;
+revoke all on schema private from public, anon, authenticated;\ngrant usage on schema private to service_role;
 
 alter table public.whatsapp_auth_state
   alter column auth_state drop not null,
@@ -183,3 +183,28 @@ grant execute on function public.release_whatsapp_session_lease(uuid,text,bigint
 grant execute on function public.claim_receipt_processing_job(text,integer) to service_role;
 grant execute on function public.complete_receipt_processing_job(uuid,text) to service_role;
 grant execute on function public.fail_receipt_processing_job(uuid,text,text) to service_role;
+
+create or replace function public.enqueue_receipt_processing_job(
+  p_company_id uuid, p_message_id text, p_remote_jid text,
+  p_push_name text, p_file_name text, p_received_at timestamptz, p_storage_path text
+) returns uuid
+language plpgsql security definer set search_path = ''
+as $$
+declare v_id uuid;
+begin
+  insert into private.receipt_processing_jobs(
+    company_id, whatsapp_message_id, remote_jid, push_name, file_name, received_at, storage_path
+  ) values (
+    p_company_id, p_message_id, p_remote_jid, p_push_name, p_file_name, p_received_at, p_storage_path
+  )
+  on conflict (company_id, whatsapp_message_id) do nothing
+  returning id into v_id;
+  if v_id is null then
+    select id into v_id from private.receipt_processing_jobs
+     where company_id = p_company_id and whatsapp_message_id = p_message_id;
+  end if;
+  return v_id;
+end;
+$$;
+revoke all on function public.enqueue_receipt_processing_job(uuid,text,text,text,text,timestamptz,text) from public, anon, authenticated;
+grant execute on function public.enqueue_receipt_processing_job(uuid,text,text,text,text,timestamptz,text) to service_role;
