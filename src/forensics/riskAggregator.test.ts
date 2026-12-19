@@ -39,6 +39,35 @@ test("missing operation date never auto-approves", () => {
   assert.equal(result.status, "revisao_manual");
 });
 
+test("risk exactly 60 remains in the manual-review band", () => {
+  const result = aggregateRisk([signal(1, 0.6)], now.toISOString(), now);
+  assert.equal(result.risco, 60);
+  assert.equal(result.status, "revisao_manual");
+});
+
+test("risk above 60 is automatically rejected as fraud", () => {
+  const result = aggregateRisk([signal(1, 0.601)], now.toISOString(), now);
+  assert.equal(result.status, "fraude");
+});
+
+test("risk below 25 can be automatically approved with a recent date", () => {
+  const result = aggregateRisk([signal(1, 0.249)], now.toISOString(), now);
+  assert.equal(result.status, "aprovado");
+  assert.equal(result.scoreAutenticidade, 75);
+});
+
+test("an operation exactly 48 hours old remains eligible for automatic document approval", () => {
+  const atLimit = new Date(now.getTime() - 48 * 60 * 60 * 1000).toISOString();
+  const result = aggregateRisk([], atLimit, now);
+  assert.equal(result.status, "aprovado");
+});
+
+test("a future-dated operation requires manual review", () => {
+  const future = new Date(now.getTime() + 60_000).toISOString();
+  const result = aggregateRisk([], future, now);
+  assert.equal(result.status, "revisao_manual");
+});
+
 test("ByteRange that excludes trailing bytes vetoes the document", async () => {
   const buffer = Buffer.alloc(100, 0x20);
   buffer.write("/ByteRange [0 10 20 70]", 0, "latin1");
