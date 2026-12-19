@@ -8,6 +8,8 @@ create table if not exists public.whatsapp_sessions (
     check (status in ('conectado', 'desconectado', 'aguardando_qr', 'conectando', 'erro')),
   phone_number text,
   qr_code text,
+  pairing_code text,
+  pairing_code_expires_at timestamptz,
   last_activity_at timestamptz,
   updated_at timestamptz not null default now()
 );
@@ -33,5 +35,7 @@ create policy "deny client access to whatsapp session secrets"
 
 comment on table public.whatsapp_sessions is
   'Kuvika server-only Baileys auth state. Never expose auth_state or qr_code to browser clients.';
+comment on column public.whatsapp_sessions.pairing_code is
+  'Temporary WhatsApp pairing code. Returned only by authenticated backend endpoints.';
 comment on column public.whatsapp_sessions.auth_state is
   'Encrypted-at-rest Supabase JSON storage for Baileys creds and Signal keys; server service role only.';
