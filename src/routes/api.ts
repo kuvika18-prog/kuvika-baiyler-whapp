@@ -106,7 +106,7 @@ router.post("/whatsapp/pairing-code", async (req: AuthenticatedRequest, res) => 
 router.post("/whatsapp/:companyId/connect", async (req: AuthenticatedRequest, res) => {
   const companyId = String(req.params.companyId);
   try {
-    if (!await requireCompanyOwner(req.authUserId!, companyId)) {
+    if (!await requireWhatsAppManager(req.authUserId!, companyId)) {
       return res.status(403).json({ error: "A conta autenticada não tem uma associação ativa a esta empresa." });
     }
     if (req.body?.method === "qr") {
@@ -128,7 +128,7 @@ router.post("/whatsapp/:companyId/connect", async (req: AuthenticatedRequest, re
 router.post("/whatsapp/:companyId/disconnect", async (req: AuthenticatedRequest, res) => {
   const companyId = String(req.params.companyId);
   try {
-    if (!await requireCompanyOwner(req.authUserId!, companyId)) {
+    if (!await requireWhatsAppManager(req.authUserId!, companyId)) {
       return res.status(403).json({ error: "A conta autenticada não tem uma associação ativa a esta empresa." });
     }
     await sessionManager.disconnect(companyId, req.body?.clearCredentials === true);
