@@ -11,6 +11,7 @@ import pino from "pino";
 import QRCode from "qrcode";
 import { supabase } from "../config/supabase.js";
 import { useSupabaseAuthState } from "./supabaseAuth.js";
+import { handleIncomingMessages } from "./messageHandler.js";
 
 const makeWASocket = baileys.default;
 
@@ -153,6 +154,15 @@ class SessionManager {
       void save.catch((error: unknown) => {
         managed.lastError = error instanceof Error ? error.message : "Erro ao guardar credenciais.";
         logger.error({ empresaId, err: managed.lastError }, "Falha ao persistir credenciais Baileys");
+      });
+    });
+
+    socket.ev.on("messages.upsert", ({ messages, type }) => {
+      // Eventos de sockets antigos não podem contaminar a sessão actual.
+      if (this.sessions.get(empresaId) !== managed || managed.intentionalClose) return;
+      managed.lastActivityAt = new Date().toISOString();
+      void handleIncomingMessages(empresaId, socket, messages, type).catch((error: unknown) => {
+        logger.error({ empresaId, error }, "Falha ao tratar mensagens WhatsApp recebidas");
       });
     });
 
