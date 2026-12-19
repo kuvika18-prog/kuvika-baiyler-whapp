@@ -45,7 +45,7 @@
 
 ### Policies-alvo a validar/implementar
 - SELECT: membership ativa na empresa, ou privilégio administrativo estritamente definido.
-- INSERT: papel adequado e `company_id) pertencente ao utilizador.
+- INSERT: papel adequado e `company_id` pertencente ao utilizador.
 - UPDATE: condição equivalente em `USING` e `WITH CHECK`, impedindo reatribuição de tenant.
 - DELETE: owner/manager apenas quando a operação de negócio permitir.
 - Storage: bucket correto e primeiro segmento do path igual a uma empresa autorizada.
