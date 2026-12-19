@@ -39,6 +39,7 @@ export async function enqueueReceipt(buffer: Buffer, context: ReceiptContext, so
         const receiptId = await persistReceipt(workingBuffer as Buffer, context, audit, filtered.keywordCount);
         return { audit, receiptId };
       });
+      if (!saved) throw new Error("A fila de persistência não devolveu o resultado da auditoria.");
       console.info("[KUVIKA-RECEIPT] Auditoria persistida", {
         empresaId: context.empresaId, receiptId: saved.receiptId, messageId: context.messageId,
         status: saved.audit.status, score: saved.audit.score,
