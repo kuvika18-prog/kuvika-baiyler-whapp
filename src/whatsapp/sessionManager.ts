@@ -111,6 +111,9 @@ class SessionManager {
           .then((dataUrl) => {
             if (this.sessions.get(empresaId) === managed) {
               managed.qrCodeDataUrl = dataUrl;
+              void this.persistStatus(empresaId, managed).catch((error: unknown) => {
+                logger.error({ empresaId, error }, "Falha ao persistir QR Code");
+              });
             }
           })
           .catch((error: unknown) => {
@@ -153,8 +156,8 @@ class SessionManager {
 
   async requestPairingCode(empresaId: string, phoneNumber: string): Promise<SessionSnapshot> {
     this.assertEmpresaId(empresaId);
-    const normalized = phoneNumber.replace(/\\D/g, "");
-    if (!/^\\d{9,15}$/.test(normalized)) {
+    const normalized = phoneNumber.replace(/\D/g, "");
+    if (!/^\d{9,15}$/.test(normalized)) {
       throw new Error("Número inválido. Use indicativo internacional e apenas dígitos.");
     }
     await this.connect(empresaId);
