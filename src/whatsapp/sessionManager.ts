@@ -1,4 +1,4 @@
-import makeWASocket, {
+import baileys, {
   DisconnectReason,
   type WASocket,
   type ConnectionState,
@@ -68,7 +68,7 @@ class SessionManager {
   private async startSession(empresaId: string): Promise<SessionSnapshot> {
     const auth = await useSupabaseAuthState(supabase, empresaId);
 
-    const socket = (makeWASocket as unknown as (config: Record<string, unknown>) => WASocket)({
+    const socket = (baileys as unknown as { default: (config: Record<string, unknown>) => WASocket }).default({
       auth: auth.state,
       printQRInTerminal: false,
       syncFullHistory: false,
