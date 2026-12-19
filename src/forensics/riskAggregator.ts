@@ -9,6 +9,7 @@ export interface AggregatedRisk {
 }
 
 export function aggregateRisk(signals: SignalResult[], transactionAt: string | null, now = new Date()): AggregatedRisk {
+  // A single explicit security veto always takes precedence over the aggregate score.
   if (signals.some((signal) => signal.veto === true)) {
     return { status: "fraude", scoreAutenticidade: 5, risco: 95, signals };
   }
@@ -24,19 +25,26 @@ export function aggregateRisk(signals: SignalResult[], transactionAt: string | n
     return 1 - contribution;
   });
   const riskUnit = 1 - complements.reduce((product, value) => product * value, 1);
-  const risk = Math.round(riskUnit * 100);
-  const scoreAutenticidade = Math.max(0, Math.min(100, Math.round(100 - risk)));
+  // Keep the unrounded value for policy thresholds; rounding is display-only.
+  const rawRisk = riskUnit * 100;
+  const risco = Math.round(rawRisk);
+  const scoreAutenticidade = Math.max(0, Math.min(100, Math.round(100 - rawRisk)));
 
-  if (risk > 60) return { status: "fraude", scoreAutenticidade, risco: risk, signals };
-  if (risk >= 25) return { status: "revisao_manual", scoreAutenticidade, risco: risk, signals };
+  if (rawRisk > 60) return { status: "fraude", scoreAutenticidade, risco, signals };
+  if (rawRisk >= 25) return { status: "revisao_manual", scoreAutenticidade, risco, signals };
 
   const transactionTime = transactionAt ? new Date(transactionAt).getTime() : Number.NaN;
   if (!Number.isFinite(transactionTime)) {
-    return { status: "revisao_manual", scoreAutenticidade, risco: risk, signals };
+    return { status: "revisao_manual", scoreAutenticidade, risco, signals };
   }
+
   const ageMs = now.getTime() - transactionTime;
+  // Future-dated operations are never auto-approved; they need a human check.
+  if (ageMs < 0) return { status: "revisao_manual", scoreAutenticidade, risco, signals };
   if (ageMs > 48 * 60 * 60 * 1000) {
-    return { status: "talao_antigo", scoreAutenticidade, risco: risk, signals };
+    return { status: "talao_antigo", scoreAutenticidade, risco, signals };
   }
-  return { status: "aprovado", scoreAutenticidade, risco: risk, signals };
+
+  // Automatic approval is a forensic document decision, not proof of bank settlement.
+  return { status: "aprovado", scoreAutenticidade, risco, signals };
 }
