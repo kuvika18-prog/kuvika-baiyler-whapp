@@ -10,14 +10,18 @@ function validDate(value: Date | undefined): Date | null {
   return value instanceof Date && Number.isFinite(value.getTime()) ? value : null;
 }
 async function readMetadata(buffer: Buffer): Promise<PdfMetadata> {
-  const pdf = await PDFDocument.load(buffer, { ignoreEncryption: true, updateMetadata: false });
-  return {
-    producer: pdf.getProducer() || null,
-    creator: pdf.getCreator() || null,
-    author: pdf.getAuthor() || null,
-    creationDate: validDate(pdf.getCreationDate()),
-    modificationDate: validDate(pdf.getModificationDate()),
-  };
+  try {
+    const pdf = await PDFDocument.load(buffer, { ignoreEncryption: true, updateMetadata: false });
+    return {
+      producer: pdf.getProducer() || null,
+      creator: pdf.getCreator() || null,
+      author: pdf.getAuthor() || null,
+      creationDate: validDate(pdf.getCreationDate()),
+      modificationDate: validDate(pdf.getModificationDate()),
+    };
+  } catch {
+    return { producer: null, creator: null, author: null, creationDate: null, modificationDate: null };
+  }
 }
 
 export async function auditReceipt(buffer: Buffer, text: string, empresaId: string, parsed: ParsedAngolaReceipt): Promise<AuditResult> {
