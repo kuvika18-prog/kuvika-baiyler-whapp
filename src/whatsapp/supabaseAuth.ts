@@ -6,6 +6,7 @@ import {
   type SignalDataTypeMap,
 } from "@whiskeysockets/baileys";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { decryptAuthState, encryptAuthState } from "./authEncryption.js";
 
 type StoredAuthState = {
   creds: unknown;
@@ -15,6 +16,7 @@ type StoredAuthState = {
 type SessionRow = {
   company_id: string;
   auth_state: StoredAuthState | null;
+  auth_state_encrypted: { version: 1; iv: string; tag: string; ciphertext: string } | null;
 };
 
 const TABLE = "whatsapp_auth_state";
@@ -44,13 +46,15 @@ export async function useSupabaseAuthState(
 
   const { data, error } = await client
     .from(TABLE)
-    .select("company_id, auth_state")
+    .select("company_id, auth_state, auth_state_encrypted")
     .eq("company_id", empresaId)
     .maybeSingle<SessionRow>();
 
   if (error) throw new Error(`Falha ao carregar sessão WhatsApp: ${error.message}`);
 
-  const stored = data?.auth_state;
+  const stored = data?.auth_state_encrypted
+    ? decryptAuthState(data.auth_state_encrypted) as StoredAuthState
+    : data?.auth_state;
   const storedCreds = stored?.creds;
   const hasStoredCreds =
     storedCreds !== null &&
@@ -77,7 +81,9 @@ export async function useSupabaseAuthState(
       const { error: upsertError } = await client.from(TABLE).upsert(
         {
           company_id: empresaId,
-          auth_state: snapshot,
+          auth_state: null,
+          auth_state_encrypted: encryptAuthState(snapshot),
+          auth_state_key_version: 1,
           updated_at: new Date().toISOString(),
         },
         { onConflict: "company_id" },
@@ -115,6 +121,11 @@ export async function useSupabaseAuthState(
       await persist();
     },
   };
+
+  if (data?.auth_state && !data.auth_state_encrypted) {
+    // Transparently migrate legacy plaintext rows on first load after the key is configured.
+    await persist();
+  }
 
   return {
     state: { creds, keys },
