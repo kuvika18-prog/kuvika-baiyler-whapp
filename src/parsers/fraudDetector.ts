@@ -91,12 +91,11 @@ export async function auditReceipt(
       .eq("company_id", empresaId)
       .eq("account_type", "multicaixa_phone")
       .eq("is_active", true);
-    if (error) throw new Error(`Falha ao consultar números Multicaixa Express da empresa: ${error.message}`);
+    if (error) throw new Error(\`Falha ao consultar números Multicaixa Express da empresa: \${error.message}\`);
     const authorizedPhones = (data ?? [])
       .map((row) => normalizeAngolaPhone(String(row.phone_number ?? "")))
       .filter((phone): phone is string => phone !== null);
     if (authorizedPhones.length === 0) {
-      // No configured account is missing configuration, not evidence of fraud.
       warnings.push("Conta destino não configurada no painel");
     } else if (!beneficiaryPhone) {
       fraud("Não foi possível extrair um telefone beneficiário Multicaixa Express válido.", 60);
@@ -111,8 +110,10 @@ export async function auditReceipt(
       .eq("company_id", empresaId)
       .eq("account_type", "iban")
       .eq("is_active", true);
-    if (error) throw new Error(`Falha ao consultar contas bancárias da empresa: ${error.message}`);
-    const accounts = (data ?? []).map((row) => String(row.iban ?? "").replace(/[\\s.-]/g, "").toUpperCase()).filter(Boolean);
+    if (error) throw new Error(\`Falha ao consultar contas bancárias da empresa: \${error.message}\`);
+    const accounts = (data ?? [])
+      .map((row) => String(row.iban ?? "").replace(/[\\s.-]/g, "").toUpperCase())
+      .filter(Boolean);
     if (accounts.length === 0) {
       warnings.push("Conta destino não configurada no painel");
     } else if (!isValidIban(parsed.destinationIban)) {
@@ -123,24 +124,6 @@ export async function auditReceipt(
       findings.push("IBAN beneficiário conferido com a conta empresarial.");
     }
   } else {
-      const { data, error } = await supabase.from("bank_accounts")
-        .select("iban")
-        .eq("company_id", empresaId)
-        .eq("account_type", "iban")
-        .eq("is_active", true);
-      if (error) throw new Error(`Falha ao consultar contas bancárias da empresa: ${error.message}`);
-      const accounts = (data ?? []).map((row) => String(row.iban ?? "").replace(/[\s.-]/g, "").toUpperCase()).filter(Boolean);
-      if (accounts.length === 0) {
-        warnings.push("Conta destino não configurada no painel");
-      } else if (!accounts.includes(parsed.destinationIban)) {
-        fraud("O IBAN beneficiário não corresponde às contas activas da empresa.", 55);
-      } else {
-        findings.push("IBAN beneficiário conferido com a conta empresarial.");
-      }
-    }
-  } else {
-    // Missing company configuration must not lower authenticity. Missing or
-    // malformed destination data is still surfaced for manual review.
     warnings.push("Conta destino não configurada no painel");
   }
 
