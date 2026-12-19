@@ -1,7 +1,8 @@
 -- KUVIKA: multi-tenant session ownership and durable receipt processing.
 -- Apply only after configuring WHATSAPP_AUTH_ENCRYPTION_KEY on the backend.
 create schema if not exists private;
-revoke all on schema private from public, anon, authenticated;\ngrant usage on schema private to service_role;
+revoke all on schema private from public, anon;
+grant usage on schema private to authenticated, service_role;
 
 -- Pairing credentials must not be readable directly through the browser Data API.
 revoke select on public.whatsapp_connections from authenticated;
