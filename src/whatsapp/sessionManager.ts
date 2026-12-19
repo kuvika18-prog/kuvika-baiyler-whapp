@@ -234,6 +234,7 @@ class SessionManager {
         // Só remover credenciais quando o WhatsApp rejeitar a autenticação.
         if (statusCode === DisconnectReason.loggedOut || statusCode === 403) {
           void managed.pendingCredsSave
+            .catch(() => undefined)
             .then(() => auth.clear())
             .catch((error: unknown) => logger.error({ empresaId, error }, "Falha ao limpar credenciais rejeitadas"));
         }
@@ -254,7 +255,9 @@ class SessionManager {
   private async restartAfter515(empresaId: string, managed: ManagedSession): Promise<void> {
     // O EventEmitter do Baileys não aguarda listeners async: esperar explicitamente
     // a gravação em curso e forçar uma última gravação antes de recarregar do Supabase.
-    await managed.pendingCredsSave;
+    await managed.pendingCredsSave.catch((error: unknown) => {
+      logger.warn({ empresaId, error }, "Uma gravação de credenciais falhou antes do 515; será tentada novamente");
+    });
     await managed.auth.saveCreds();
 
     if (this.sessions.get(empresaId) !== managed) return;
@@ -351,7 +354,9 @@ class SessionManager {
       managed.intentionalClose = true;
       this.sessions.delete(empresaId);
       try { managed.socket.end(undefined); } catch { /* já encerrado */ }
-      await managed.pendingCredsSave;
+      await managed.pendingCredsSave.catch((error: unknown) => {
+        logger.warn({ empresaId, error }, "Falha numa gravação pendente durante desligamento manual");
+      });
       if (clearCredentials) await managed.auth.clear();
     } else if (clearCredentials) {
       const auth = await useSupabaseAuthState(supabase, empresaId);
