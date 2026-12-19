@@ -1,6 +1,7 @@
 import makeWASocket, {
   DisconnectReason,
   type WASocket,
+  type ConnectionState,
 } from "@whiskeysockets/baileys";
 import pino from "pino";
 import QRCode from "qrcode";
@@ -67,13 +68,13 @@ class SessionManager {
   private async startSession(empresaId: string): Promise<SessionSnapshot> {
     const auth = await useSupabaseAuthState(supabase, empresaId);
 
-    const socket = makeWASocket({
+    const socket = (makeWASocket as unknown as (config: Record<string, unknown>) => WASocket)({
       auth: auth.state,
       printQRInTerminal: false,
       syncFullHistory: false,
       markOnlineOnConnect: false,
       logger: logger.child({ empresaId }),
-      shouldIgnoreJid: (jid) =>
+      shouldIgnoreJid: (jid: string) =>
         jid === "status@broadcast" || jid.endsWith("@g.us"),
     });
 
@@ -96,7 +97,7 @@ class SessionManager {
       });
     });
 
-    socket.ev.on("connection.update", (update) => {
+    socket.ev.on("connection.update", (update: Partial<ConnectionState>) => {
       managed.lastActivityAt = new Date().toISOString();
 
       if (update.qr) {
