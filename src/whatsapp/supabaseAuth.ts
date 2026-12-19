@@ -105,7 +105,7 @@ export async function useSupabaseAuthState(
       type: T,
       ids: string[],
     ) => {
-      const result: Record<string, SignalDataTypeMap[T]> = {};
+      const result: { [id: string]: SignalDataTypeMap[T] } = {};
 
       for (const id of ids) {
         const value = keyCache.get(keyId(String(type), id));
