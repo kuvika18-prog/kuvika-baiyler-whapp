@@ -32,7 +32,7 @@ export const contentStreamSignal: Signal = {
             renderingMode = args[0];
           }
           if ((fn === OPS.showText || fn === OPS.showSpacedText ||
-              fn === OPS.nextLineShowText || fn === OPS.nextLineShowTextWithSpacing) &&
+              fn === OPS.nextLineShowText || fn === OPS.nextLineSetSpacingShowText) &&
               renderingMode === 3) {
             invisibleText = true;
           }
