@@ -235,11 +235,11 @@ class SessionManager {
 
   private async persistStatus(empresaId: string, managed: ManagedSession): Promise<void> {
     await supabase
-      .from("whatsapp_sessions")
+      .from("whatsapp_connections")
       .upsert(
         {
-          empresa_id: empresaId,
-          status: managed.status,
+          company_id: empresaId,
+          status: managed.status === "conectando" ? "aguardando_qr" : managed.status,
           phone_number: managed.phoneNumber,
           qr_code_data: managed.qrCodeDataUrl,
           pairing_code: managed.pairingCode,
