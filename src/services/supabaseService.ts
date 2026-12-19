@@ -21,7 +21,9 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     customer_phone: context.remoteJid,
     bank_code: audit.parsed.bankCode,
     payment_method: audit.parsed.paymentMethod,
-    reference: audit.parsed.reference,
+    reference: audit.certificate.findings.some((finding) => finding.toLowerCase().includes("referência da operação já consta"))
+      ? null
+      : audit.parsed.reference,
     amount: audit.parsed.amount,
     currency_code: "AOA",
     transaction_at: audit.parsed.transactionAt,
@@ -39,6 +41,7 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
       creation_date: audit.metadata.creationDate?.toISOString() ?? null,
       modification_date: audit.metadata.modificationDate?.toISOString() ?? null,
       keyword_count: keywordCount,
+      extracted_reference: audit.parsed.reference,
     },
     parser_name: "kuvika-angola-bank-parser-v1",
     certificado_auditoria: audit.certificate,
