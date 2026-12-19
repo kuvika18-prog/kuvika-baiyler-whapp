@@ -86,26 +86,24 @@ export async function auditReceipt(
 
   if (parsed.paymentMethod === "multicaixa_express") {
     const beneficiaryPhone = parsed.destinationPhone ? normalizeAngolaPhone(parsed.destinationPhone) : null;
-    if (!beneficiaryPhone) {
+    const { data, error } = await supabase.from("bank_accounts")
+      .select("phone_number")
+      .eq("company_id", empresaId)
+      .eq("account_type", "multicaixa_phone")
+      .eq("is_active", true);
+    if (error) throw new Error(`Falha ao consultar números Multicaixa Express da empresa: ${error.message}`);
+    const authorizedPhones = (data ?? [])
+      .map((row) => normalizeAngolaPhone(String(row.phone_number ?? "")))
+      .filter((phone): phone is string => phone !== null);
+    if (authorizedPhones.length === 0) {
+      // No configured account is missing configuration, not evidence of fraud.
+      warnings.push("Conta destino não configurada no painel");
+    } else if (!beneficiaryPhone) {
       fraud("Não foi possível extrair um telefone beneficiário Multicaixa Express válido.", 60);
+    } else if (!authorizedPhones.includes(beneficiaryPhone)) {
+      fraud("Número de telefone beneficiário não corresponde à conta da empresa.", 70);
     } else {
-      const { data, error } = await supabase.from("bank_accounts")
-        .select("phone_number")
-        .eq("company_id", empresaId)
-        .eq("account_type", "multicaixa_phone")
-        .eq("is_active", true);
-      if (error) throw new Error(`Falha ao consultar números Multicaixa Express da empresa: ${error.message}`);
-      const authorizedPhones = (data ?? [])
-        .map((row) => normalizeAngolaPhone(String(row.phone_number ?? "")))
-        .filter((phone): phone is string => phone !== null);
-      if (authorizedPhones.length === 0) {
-        // No configured account is missing configuration, not evidence of fraud.
-        warnings.push("Conta destino não configurada no painel");
-      } else if (!authorizedPhones.includes(beneficiaryPhone)) {
-        fraud("Número de telefone beneficiário não corresponde à conta da empresa.", 70);
-      } else {
-        findings.push("Telefone beneficiário Multicaixa Express confirmado nas contas activas da empresa.");
-      }
+      findings.push("Telefone beneficiário Multicaixa Express confirmado nas contas activas da empresa.");
     }
   } else if (parsed.destinationIban) {
     if (!isValidIban(parsed.destinationIban)) {
