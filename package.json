@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.4",
-    "@whiskeysockets/baileys": "6.7.18",
+    "@whiskeysockets/baileys": "6.7.22",
     "cors": "^2.8.5",
     "express": "^4.21.2",
     "helmet": "^8.1.0",
@@ -33,6 +33,7 @@
     "@types/node": "^22.18.6",
     "@types/qrcode": "^1.5.5",
     "tsx": "^4.20.5",
-    "typescript": "^5.9.2"
+    "typescript": "^5.9.2",
+    "@types/ws": "^8.5.13"
   }
 }
