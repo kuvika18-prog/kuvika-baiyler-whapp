@@ -91,7 +91,7 @@ export async function auditReceipt(
       .eq("company_id", empresaId)
       .eq("account_type", "multicaixa_phone")
       .eq("is_active", true);
-    if (error) throw new Error(\`Falha ao consultar números Multicaixa Express da empresa: \${error.message}\`);
+    if (error) throw new Error(`Falha ao consultar números Multicaixa Express da empresa: ${error.message}`);
     const authorizedPhones = (data ?? [])
       .map((row) => normalizeAngolaPhone(String(row.phone_number ?? "")))
       .filter((phone): phone is string => phone !== null);
@@ -110,9 +110,9 @@ export async function auditReceipt(
       .eq("company_id", empresaId)
       .eq("account_type", "iban")
       .eq("is_active", true);
-    if (error) throw new Error(\`Falha ao consultar contas bancárias da empresa: \${error.message}\`);
+    if (error) throw new Error(`Falha ao consultar contas bancárias da empresa: ${error.message}`);
     const accounts = (data ?? [])
-      .map((row) => String(row.iban ?? "").replace(/[\\s.-]/g, "").toUpperCase())
+      .map((row) => String(row.iban ?? "").replace(/[\s.-]/g, "").toUpperCase())
       .filter(Boolean);
     if (accounts.length === 0) {
       warnings.push("Conta destino não configurada no painel");
