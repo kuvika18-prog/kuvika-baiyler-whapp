@@ -1,43 +1,86 @@
 import { Router, type Request, type Response, type NextFunction } from "express";
+import pino from "pino";
 import { supabase } from "../config/supabase.js";
 import { sessionManager } from "../whatsapp/sessionManager.js";
 
 const router = Router();
+const logger = pino({ level: process.env.LOG_LEVEL ?? "info" });
 type AuthenticatedRequest = Request & { authUserId?: string };
 
+function errorDetails(error: unknown) {
+  if (error && typeof error === "object") {
+    const value = error as { message?: unknown; code?: unknown; details?: unknown; hint?: unknown };
+    return {
+      message: typeof value.message === "string" ? value.message : "Erro desconhecido",
+      code: typeof value.code === "string" ? value.code : undefined,
+      details: typeof value.details === "string" ? value.details : undefined,
+      hint: typeof value.hint === "string" ? value.hint : undefined,
+    };
+  }
+  return { message: error instanceof Error ? error.message : "Erro desconhecido" };
+}
+
 async function authenticate(req: AuthenticatedRequest, res: Response, next: NextFunction) {
-  const header = req.header("authorization");
-  const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : "";
-  if (!token) return res.status(401).json({ error: "Autenticação necessária." });
-  const { data, error } = await supabase.auth.getUser(token);
-  if (error || !data.user) return res.status(401).json({ error: "Sessão inválida ou expirada." });
-  req.authUserId = data.user.id;
-  next();
+  try {
+    const header = req.header("authorization");
+    const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : "";
+    if (!token) return res.status(401).json({ error: "Autenticação necessária." });
+
+    const { data, error } = await supabase.auth.getUser(token);
+    if (error || !data.user) {
+      logger.warn({ error: error ? errorDetails(error) : undefined }, "Token recusado no motor WhatsApp");
+      return res.status(401).json({ error: "Sessão inválida ou expirada. Entre novamente." });
+    }
+
+    req.authUserId = data.user.id;
+    return next();
+  } catch (error) {
+    logger.error({ error: errorDetails(error) }, "Falha ao validar autenticação no motor WhatsApp");
+    return res.status(503).json({ error: "Não foi possível validar a sessão de autenticação. Tente novamente." });
+  }
 }
 
 async function authorizeCompany(userId: string, companyId: string): Promise<boolean> {
-  const { data, error } = await supabase.from("company_members")
-    .select("company_id").eq("user_id", userId).eq("company_id", companyId).eq("link_status", "ativo").limit(1).maybeSingle();
-  if (error) throw error;
+  const { data, error } = await supabase
+    .from("company_members")
+    .select("company_id")
+    .eq("user_id", userId)
+    .eq("company_id", companyId)
+    .eq("link_status", "ativo")
+    .limit(1)
+    .maybeSingle();
+
+  if (error) {
+    logger.error(
+      { error: errorDetails(error), userId, companyId },
+      "Falha ao validar associação do utilizador à empresa",
+    );
+    throw new Error("Não foi possível validar o acesso à empresa no Supabase.");
+  }
   return Boolean(data);
 }
 
 router.use(authenticate);
 
 router.get("/whatsapp/:companyId/status", async (req: AuthenticatedRequest, res) => {
+  const companyId = String(req.params.companyId);
   try {
-    const companyId = String(req.params.companyId);
-    if (!await authorizeCompany(req.authUserId!, companyId)) return res.status(403).json({ error: "Não tem autorização para esta empresa." });
+    if (!await authorizeCompany(req.authUserId!, companyId)) {
+      return res.status(403).json({ error: "A conta autenticada não tem uma associação ativa a esta empresa." });
+    }
     return res.json(sessionManager.getStatus(companyId));
   } catch (error) {
-    return res.status(500).json({ error: error instanceof Error ? error.message : "Falha ao consultar sessão." });
+    logger.error({ error: errorDetails(error), companyId, userId: req.authUserId }, "Falha ao consultar sessão WhatsApp");
+    return res.status(503).json({ error: error instanceof Error ? error.message : "Falha ao consultar sessão WhatsApp." });
   }
 });
 
 router.post("/whatsapp/:companyId/connect", async (req: AuthenticatedRequest, res) => {
+  const companyId = String(req.params.companyId);
   try {
-    const companyId = String(req.params.companyId);
-    if (!await authorizeCompany(req.authUserId!, companyId)) return res.status(403).json({ error: "Não tem autorização para esta empresa." });
+    if (!await authorizeCompany(req.authUserId!, companyId)) {
+      return res.status(403).json({ error: "A conta autenticada não tem uma associação ativa a esta empresa." });
+    }
     if (req.body?.method === "qr") {
       const snapshot = await sessionManager.connect(companyId);
       return res.status(202).json(snapshot);
@@ -49,18 +92,22 @@ router.post("/whatsapp/:companyId/connect", async (req: AuthenticatedRequest, re
     }
     return res.status(400).json({ error: "Método de ligação inválido." });
   } catch (error) {
+    logger.error({ error: errorDetails(error), companyId, userId: req.authUserId }, "Falha ao iniciar ligação WhatsApp");
     return res.status(400).json({ error: error instanceof Error ? error.message : "Não foi possível iniciar a ligação." });
   }
 });
 
 router.post("/whatsapp/:companyId/disconnect", async (req: AuthenticatedRequest, res) => {
+  const companyId = String(req.params.companyId);
   try {
-    const companyId = String(req.params.companyId);
-    if (!await authorizeCompany(req.authUserId!, companyId)) return res.status(403).json({ error: "Não tem autorização para esta empresa." });
+    if (!await authorizeCompany(req.authUserId!, companyId)) {
+      return res.status(403).json({ error: "A conta autenticada não tem uma associação ativa a esta empresa." });
+    }
     await sessionManager.disconnect(companyId, req.body?.clearCredentials === true);
     return res.status(200).json({ status: "desconectado" });
   } catch (error) {
-    return res.status(500).json({ error: error instanceof Error ? error.message : "Falha ao desligar a sessão." });
+    logger.error({ error: errorDetails(error), companyId, userId: req.authUserId }, "Falha ao desligar sessão WhatsApp");
+    return res.status(503).json({ error: error instanceof Error ? error.message : "Falha ao desligar a sessão." });
   }
 });
 
