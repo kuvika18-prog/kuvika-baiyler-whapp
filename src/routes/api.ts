@@ -139,4 +139,53 @@ router.post("/whatsapp/:companyId/disconnect", async (req: AuthenticatedRequest,
   }
 });
 
+
+router.post("/webhooks/bank-alert", async (req: AuthenticatedRequest, res) => {
+  const allowedPackages = (process.env.KUVIKA_ALERT_ALLOWED_PACKAGES ?? "ao.emis.mcxexpress")
+    .split(",").map((value) => value.trim()).filter(Boolean);
+  const sourcePackage = typeof req.body?.source_package === "string" ? req.body.source_package : "";
+  const eventType = typeof req.body?.event_type === "string" ? req.body.event_type.toLowerCase() : "";
+  const deviceTimestamp = Number(req.body?.device_timestamp);
+  const notificationKey = typeof req.body?.notification_key === "string" ? req.body.notification_key.slice(0, 160) : "";
+  const amountRaw = typeof req.body?.amount_text === "string" ? req.body.amount_text : null;
+  const amountText = amountRaw && /^[0-9.,]{1,24}$/.test(amountRaw) ? amountRaw : null;
+  const validEvents = new Set(["recebeu", "transferência", "transferencia", "crédito", "credito"]);
+
+  if (!allowedPackages.includes(sourcePackage)) {
+    return res.status(403).json({ error: "Origem de notificação não autorizada." });
+  }
+  if (!validEvents.has(eventType) || !Number.isFinite(deviceTimestamp) || deviceTimestamp <= 0 || !notificationKey) {
+    return res.status(400).json({ error: "Alerta bancário inválido." });
+  }
+
+  try {
+    const { data: memberships, error: membershipError } = await supabase
+      .from("company_members")
+      .select("company_id, role")
+      .eq("user_id", req.authUserId!)
+      .eq("link_status", "ativo")
+      .in("role", ["owner", "manager"]);
+    if (membershipError) throw membershipError;
+    if (!memberships?.length) return res.status(403).json({ error: "Não existe empresa autorizada associada a esta conta." });
+    if (memberships.length !== 1) return res.status(409).json({ error: "Esta conta gere várias empresas; seleccione a empresa no Kuvika antes de activar alertas." });
+
+    const { createHash } = await import("node:crypto");
+    const notificationKeyHash = createHash("sha256").update(notificationKey).digest("hex");
+    const { error } = await supabase.from("bank_alert_events").insert({
+      company_id: memberships[0].company_id,
+      user_id: req.authUserId!,
+      source_package: sourcePackage,
+      event_type: eventType,
+      amount_text: amountText,
+      device_timestamp: Math.trunc(deviceTimestamp),
+      notification_key_hash: notificationKeyHash,
+    });
+    if (error && !/duplicate key|unique constraint/i.test(error.message)) throw error;
+    return res.status(202).json({ accepted: true, duplicate: Boolean(error) });
+  } catch (error) {
+    logger.error({ error: errorDetails(error), userId: req.authUserId }, "Falha ao receber alerta bancário móvel");
+    return res.status(503).json({ error: "Não foi possível registar o alerta bancário." });
+  }
+});
+
 export const whatsappApi = router;
