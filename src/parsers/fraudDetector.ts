@@ -56,12 +56,12 @@ export async function auditReceipt(buffer: Buffer, text: string, empresaId: stri
     }
   } else suspect("Não foi possível extrair o IBAN beneficiário.", 15);
 
-  const { data: hashMatches, error: hashError } = await supabase.from("receipts").select("id").eq("file_sha256", sha256).limit(1);
+  const { data: hashMatches, error: hashError } = await supabase.from("receipts").select("id").eq("company_id", empresaId).eq("file_sha256", sha256).limit(1);
   if (hashError) throw new Error(`Falha na verificação de duplicidade SHA-256: ${hashError.message}`);
   if (hashMatches?.length) fraud("O ficheiro já consta no histórico de comprovativos.", 60);
 
   if (parsed.reference) {
-    const { data: referenceMatches, error: referenceError } = await supabase.from("receipts").select("id").eq("reference", parsed.reference).limit(1);
+    const { data: referenceMatches, error: referenceError } = await supabase.from("receipts").select("id").eq("company_id", empresaId).eq("reference", parsed.reference).limit(1);
     if (referenceError) throw new Error(`Falha na verificação da referência da operação: ${referenceError.message}`);
     if (referenceMatches?.length) fraud("A referência da operação já consta no histórico.", 60);
     else findings.push("Referência da operação não encontrada no histórico.");
