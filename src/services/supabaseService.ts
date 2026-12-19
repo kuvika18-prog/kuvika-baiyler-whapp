@@ -23,7 +23,7 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
 
   // Persist the automatic forensic decision using the status vocabulary
   // consumed by the dashboard. "em_analise" is reserved for pending review.
-  const dbStatus = audit.status === "aprovado" ? "confirmado"
+  const dbStatus = audit.status === "aprovado" ? "aprovado"
     : audit.status === "fraude" ? "fraude" : "suspeito";
   const { data, error } = await supabase.from("receipts").insert({
     company_id: context.empresaId,
@@ -39,6 +39,7 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     transaction_at: audit.parsed.transactionAt,
     received_at: context.receivedAt,
     status: dbStatus,
+    reconciliation_status: "por_conciliar",
     file_path: path,
     file_name: context.fileName.slice(0, 255),
     mime_type: "application/pdf",
