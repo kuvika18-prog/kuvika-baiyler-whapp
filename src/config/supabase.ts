@@ -16,24 +16,13 @@ if (!parsedEnv.success) {
 
 export const supabaseEnv = parsedEnv.data;
 
-/**
- * Cliente exclusivamente servidor. Nunca exponha esta chave no frontend,
- * em logs, no GitHub ou em variáveis VITE_*.
- */
+/** Cliente exclusivo do backend; nunca expor a service-role key ao browser. */
 export const supabase: SupabaseClient = createClient(
   supabaseEnv.SUPABASE_URL,
   supabaseEnv.SUPABASE_SERVICE_ROLE_KEY,
   {
-    auth: {
-      autoRefreshToken: false,
-      persistSession: false,
-      detectSessionInUrl: false,
-    },
-    global: {
-      headers: { "X-Application-Name": "kuvika-baileys-engine" },
-    },
+    auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+    global: { headers: { "X-Application-Name": "kuvika-baileys-engine" } },
     realtime: { transport: WebSocket },
-    //
-    },
   },
 );
