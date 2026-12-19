@@ -70,10 +70,17 @@ router.use(authenticate);
 router.get("/whatsapp/:companyId/status", async (req: AuthenticatedRequest, res) => {
   const companyId = String(req.params.companyId);
   try {
-    if (!await authorizeCompany(req.authUserId!, companyId)) {
-      return res.status(403).json({ error: "A conta autenticada não tem permissões suficientes para esta operação." });
+    const membership = await authorizeCompany(req.authUserId!, companyId);
+    if (!membership) {
+      return res.status(403).json({ error: "A conta autenticada não tem uma associação ativa a esta empresa." });
     }
-    return res.json(sessionManager.getStatus(companyId));
+    const snapshot = sessionManager.getStatus(companyId);
+    // QR and pairing codes are bearer credentials: only the company owner may view them.
+    if (membership.role !== "owner") {
+      snapshot.qrCodeDataUrl = null;
+      snapshot.pairingCode = null;
+    }
+    return res.json(snapshot);
   } catch (error) {
     logger.error({ error: errorDetails(error), companyId, userId: req.authUserId }, "Falha ao consultar sessão WhatsApp");
     return res.status(503).json({ error: error instanceof Error ? error.message : "Falha ao consultar sessão WhatsApp." });
