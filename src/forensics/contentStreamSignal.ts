@@ -7,7 +7,6 @@ export const contentStreamSignal: Signal = {
     const loadingTask = getDocument({
       data: new Uint8Array(ctx.buffer),
       useSystemFonts: true,
-      isEvalSupported: false,
       stopAtErrors: false,
     });
     let invisibleText = false;
@@ -49,7 +48,7 @@ export const contentStreamSignal: Signal = {
         }
         page.cleanup();
       }
-      await pdf.destroy();
+      await loadingTask.destroy();
     } catch (error) {
       await loadingTask.destroy().catch(() => undefined);
       return {
