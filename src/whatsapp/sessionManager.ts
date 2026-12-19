@@ -197,7 +197,7 @@ class SessionManager {
           last_activity_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         },
-        { onConflict: "empresa_id" },
+        { onConflict: "company_id" },
       )
       .throwOnError();
   }
@@ -224,7 +224,7 @@ class SessionManager {
   private snapshot(empresaId: string, managed: ManagedSession): SessionSnapshot {
     return {
       empresaId,
-      status: managed.status,
+      status: managed.status === "conectando" ? "aguardando_qr" : managed.status,
       phoneNumber: managed.phoneNumber,
       qrCodeDataUrl: managed.qrCodeDataUrl,
       pairingCode: managed.pairingCode,
@@ -244,9 +244,10 @@ class SessionManager {
           qr_code_data: managed.qrCodeDataUrl,
           pairing_code: managed.pairingCode,
           last_activity_at: managed.lastActivityAt,
+          last_connected_at: managed.status === "conectado" ? managed.lastActivityAt : undefined,
           updated_at: new Date().toISOString(),
         },
-        { onConflict: "empresa_id" },
+        { onConflict: "company_id" },
       )
       .throwOnError();
   }
