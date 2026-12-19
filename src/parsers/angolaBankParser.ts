@@ -56,8 +56,8 @@ function parseAmount(value: string | null): number | null {
 function parseAngolaDate(value: string | null): string | null {
   if (!value) return null;
   const normalized = value.trim();
-  const iso = normalized.match(/^(\\d{4})-(\\d{2})-(\\d{2})(?:[ T]+(\\d{2}:\\d{2}(?::\\d{2})?))?$/);
-  const dmy = normalized.match(/^(\\d{2})[/-](\\d{2})[/-](\\d{4})(?:[ T]+(\\d{2}:\\d{2}(?::\\d{2})?))?$/);
+  const iso = normalized.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T]+(\d{2}:\d{2}(?::\d{2})?))?$/);
+  const dmy = normalized.match(/^(\d{2})[/-](\d{2})-(\d{4})(?:[ T]+(\d{2}:\d{2}(?::\d{2})?))?$/);
   if (!iso && !dmy) return null;
 
   const year = Number(iso ? iso[1] : dmy![3]);
@@ -77,7 +77,6 @@ function parseAngolaDate(value: string | null): string | null {
     hours > 23 || minutes > 59 || seconds > 59
   ) return null;
 
-  // Angola is UTC+01:00: convert the local wall-clock time to UTC.
   return new Date(localDate.getTime() - 60 * 60 * 1000).toISOString();
 }
 
