@@ -148,3 +148,14 @@ test("rejects impossible transaction dates", () => {
   ].join("\n"));
   assert.equal(parsed.transactionAt, null);
 });
+
+test("parses common BAI/BFA transaction date label variants", () => {
+  for (const label of ["Data da Transação", "Data de Operação", "Data da Transferência", "Data do Movimento"]) {
+    const parsed = parseAngolaBankReceipt([
+      "BAI - TRANSFERÊNCIA",
+      label + ": 19/12/2026 14:30",
+      "Montante: 5.000,00 Kz",
+    ].join("\\n"));
+    assert.equal(parsed.transactionAt, "2026-12-19T13:30:00.000Z", label);
+  }
+});
