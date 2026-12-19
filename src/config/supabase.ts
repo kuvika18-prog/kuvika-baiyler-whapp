@@ -1,5 +1,4 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import WebSocket from "ws";
 import { z } from "zod";
 
 const envSchema = z.object({
@@ -23,6 +22,6 @@ export const supabase: SupabaseClient = createClient(
   {
     auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
     global: { headers: { "X-Application-Name": "kuvika-baileys-engine" } },
-    realtime: { transport: WebSocket as unknown as typeof globalThis.WebSocket },
+    realtime: { transport: globalThis.WebSocket },
   },
 );
