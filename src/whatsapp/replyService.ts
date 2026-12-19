@@ -4,7 +4,7 @@ import type { AuditResult, ReceiptContext } from "../types/receipt.js";
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 function cleanName(value: string | null): string {
-  const cleaned = (value ?? "").replace(/[^\\p{L}\\p{M}' -]/gu, " ").replace(/\\s+/g, " ").trim();
+  const cleaned = (value ?? "").replace(/[^A-Za-zÀ-ÿ' -]/g, " ").replace(/\s+/g, " ").trim();
   if (!cleaned) return "Cliente";
   const parts = cleaned.split(" ");
   return parts.length > 2 ? `${parts[0]} ${parts[parts.length - 1]}` : parts.join(" ");
