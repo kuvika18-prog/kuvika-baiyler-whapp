@@ -45,3 +45,6 @@ comment on column public.receipts.destination_phone is
   'Telefone beneficiário extraído do comprovativo Multicaixa Express; distinto do telefone do ordenante e do remetente WhatsApp.';
 comment on column public.receipts.beneficiary_name is
   'Nome do beneficiário extraído do comprovativo.';
+
+-- The backend worker only needs read access to verify the company's authorised destination accounts.
+grant select on table public.bank_accounts to service_role;
