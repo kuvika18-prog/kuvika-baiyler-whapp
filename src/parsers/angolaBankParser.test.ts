@@ -15,7 +15,7 @@ test("parses Multicaixa Express phone beneficiary without IBAN", () => {
 
   assert.equal(parsed.paymentMethod, "multicaixa_express");
   assert.equal(parsed.bankCode, "MCX");
-  assert.equal(parsed.bankName, "Multicaixa Express");
+  assert.equal(parsed.bankName, "Multicaixa Express (Telemóvel)");
   assert.equal(parsed.originatorName, "CLIENTE DE TESTE");
   assert.equal(parsed.beneficiaryName, "LOJA EXEMPLO");
   assert.equal(parsed.destinationPhone, "923456789");
@@ -65,4 +65,53 @@ test("keeps the existing payer phone extraction for explicitly labelled payer fi
   ].join("\n"));
 
   assert.equal(parsed.originatorPhone, "923456789");
+});
+
+test("extracts beneficiary phone when EMIS labels it as number of mobile phone or inline", () => {
+  const parsed = parseAngolaBankReceipt([
+    "EMIS - TRANSFERÊNCIA EXPRESS",
+    "Ordenante: CLIENTE DE TESTE",
+    "Beneficiário: LOJA EXEMPLO",
+    "Número de Telemóvel do Beneficiário: +244 923 456 789",
+    "Montante: 3.000,00 Kz",
+    "ID da Operação: OP12345678",
+  ].join("\n"));
+
+  assert.equal(parsed.paymentMethod, "multicaixa_express");
+  assert.equal(parsed.destinationPhone, "923456789");
+  assert.equal(parsed.reference, "OP12345678");
+
+  const inline = parseAngolaBankReceipt([
+    "MULTICAIXA EXPRESS",
+    "Beneficiário (Telefone): 923 456 789",
+  ].join("\n"));
+  assert.equal(inline.destinationPhone, "923456789");
+});
+
+
+test("parses dotted BAI IBAN and EMIS Transacção reference", () => {
+  const parsed = parseAngolaBankReceipt([
+    "BAI - MULTICAIXA",
+    "IBAN: AO06.0040.0000.2445.7397.1019.8",
+    "Transacção 23574585",
+    "Montante: 12.500,00 Kz",
+  ].join("\n"));
+
+  assert.equal(parsed.destinationIban, "AO06004000002445739710198");
+  assert.equal(parsed.reference, "23574585");
+});
+
+test("parses BFA recipient mobile number and labels the channel", () => {
+  const parsed = parseAngolaBankReceipt([
+    "BFA - MULTICAIXA EXPRESS",
+    "Destinatário: JOSE CHAMUENE CAPAMBA",
+    "Nº de Telemóvel Destinatário 938 147 993",
+    "Transacção 26788642",
+    "Montante: 1.500,00 Kz",
+  ].join("\n"));
+
+  assert.equal(parsed.destinationPhone, "938147993");
+  assert.equal(parsed.beneficiaryName, "JOSE CHAMUENE CAPAMBA");
+  assert.equal(parsed.bankName, "Multicaixa Express (Telemóvel)");
+  assert.equal(parsed.reference, "26788642");
 });

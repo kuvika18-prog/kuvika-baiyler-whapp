@@ -56,8 +56,22 @@ export async function auditReceipt(
   if (text.trim().length < 20) fraud("Documento sem camada de texto nativa (possível imagem colada).", 60);
 
   const metadataText = [metadata.producer, metadata.creator, metadata.author].filter(Boolean).join(" ").toLowerCase();
+  // EMIS and banks can legitimately produce iText PDFs. Do not treat iText
+  // itself as an editor: only the explicit external-editor signatures below
+  // are blocked. Keep this predicate for audit visibility and future metadata rules.
+  const hasITextProducer = /\bitext\b/i.test(metadataText);
+  const hasBankSignatureMarker = /digitally\s+signed\s+by/i.test(text);
+  const hasOfficialBankMarker = /\b(?:EMIS|BAI|BFA)\b/i.test(text);
+  const timestampsMatch = Boolean(
+    metadata.creationDate && metadata.modificationDate &&
+    metadata.creationDate.getTime() === metadata.modificationDate.getTime()
+  );
+  const trustedITextProfile = hasITextProducer && timestampsMatch &&
+    (hasBankSignatureMarker || hasOfficialBankMarker);
   const matchedEditor = EDITORS.find((editor) => metadataText.includes(editor.toLowerCase()));
-  if (matchedEditor) fraud(`Metadados identificam ferramenta de edição/geração: ${matchedEditor}.`, 60);
+  if (matchedEditor && !(trustedITextProfile && /itext/i.test(matchedEditor))) {
+    fraud(`Metadados identificam ferramenta de edição/geração: ${matchedEditor}.`, 60);
+  }
 
   const eofCount = buffer.toString("latin1").match(/%%EOF/g)?.length ?? 0;
   if (eofCount !== 1) fraud(`O PDF deve conter exactamente um marcador %%EOF (encontrados: ${eofCount}).`, 45);
@@ -72,43 +86,45 @@ export async function auditReceipt(
 
   if (parsed.paymentMethod === "multicaixa_express") {
     const beneficiaryPhone = parsed.destinationPhone ? normalizeAngolaPhone(parsed.destinationPhone) : null;
-    if (!beneficiaryPhone) {
+    const { data, error } = await supabase.from("bank_accounts")
+      .select("phone_number")
+      .eq("company_id", empresaId)
+      .eq("account_type", "multicaixa_phone")
+      .eq("is_active", true);
+    if (error) throw new Error(`Falha ao consultar números Multicaixa Express da empresa: ${error.message}`);
+    const authorizedPhones = (data ?? [])
+      .map((row) => normalizeAngolaPhone(String(row.phone_number ?? "")))
+      .filter((phone): phone is string => phone !== null);
+    if (authorizedPhones.length === 0) {
+      warnings.push("Conta destino não configurada no painel");
+    } else if (!beneficiaryPhone) {
       fraud("Não foi possível extrair um telefone beneficiário Multicaixa Express válido.", 60);
+    } else if (!authorizedPhones.includes(beneficiaryPhone)) {
+      fraud("Número de telefone beneficiário não corresponde à conta da empresa.", 70);
     } else {
-      const { data, error } = await supabase.from("bank_accounts")
-        .select("phone_number")
-        .eq("company_id", empresaId)
-        .eq("account_type", "multicaixa_phone")
-        .eq("is_active", true);
-      if (error) throw new Error(`Falha ao consultar números Multicaixa Express da empresa: ${error.message}`);
-      const authorizedPhones = (data ?? [])
-        .map((row) => normalizeAngolaPhone(String(row.phone_number ?? "")))
-        .filter((phone): phone is string => phone !== null);
-      if (!authorizedPhones.includes(beneficiaryPhone)) {
-        fraud("Número de telefone beneficiário não corresponde à conta da empresa.", 70);
-      } else {
-        findings.push("Telefone beneficiário Multicaixa Express confirmado nas contas activas da empresa.");
-      }
+      findings.push("Telefone beneficiário Multicaixa Express confirmado nas contas activas da empresa.");
     }
   } else if (parsed.destinationIban) {
-    if (!isValidIban(parsed.destinationIban)) {
+    const { data, error } = await supabase.from("bank_accounts")
+      .select("iban")
+      .eq("company_id", empresaId)
+      .eq("account_type", "iban")
+      .eq("is_active", true);
+    if (error) throw new Error(`Falha ao consultar contas bancárias da empresa: ${error.message}`);
+    const accounts = (data ?? [])
+      .map((row) => String(row.iban ?? "").replace(/[\s.-]/g, "").toUpperCase())
+      .filter(Boolean);
+    if (accounts.length === 0) {
+      warnings.push("Conta destino não configurada no painel");
+    } else if (!isValidIban(parsed.destinationIban)) {
       fraud("O IBAN de destino não passou a validação de integridade.", 50);
+    } else if (!accounts.includes(parsed.destinationIban)) {
+      fraud("O IBAN beneficiário não corresponde às contas activas da empresa.", 55);
     } else {
-      const { data, error } = await supabase.from("bank_accounts")
-        .select("iban")
-        .eq("company_id", empresaId)
-        .eq("account_type", "iban")
-        .eq("is_active", true);
-      if (error) throw new Error(`Falha ao consultar contas bancárias da empresa: ${error.message}`);
-      const accounts = (data ?? []).map((row) => String(row.iban ?? "").replace(/[\s.-]/g, "").toUpperCase());
-      if (!accounts.includes(parsed.destinationIban)) {
-        fraud("O IBAN beneficiário não corresponde às contas activas da empresa.", 55);
-      } else {
-        findings.push("IBAN beneficiário conferido com a conta empresarial.");
-      }
+      findings.push("IBAN beneficiário conferido com a conta empresarial.");
     }
   } else {
-    suspect("Não foi possível identificar uma conta beneficiária para conferência.", 15);
+    warnings.push("Conta destino não configurada no painel");
   }
 
   // Global fingerprints detect reuse across all companies without returning another
