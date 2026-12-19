@@ -12,6 +12,7 @@ import QRCode from "qrcode";
 import { supabase } from "../config/supabase.js";
 import { useSupabaseAuthState } from "./supabaseAuth.js";
 import { handleIncomingMessages } from "./messageHandler.js";
+import { acquireSessionLease, renewSessionLease, releaseSessionLease } from "./sessionLease.js";
 
 const makeWASocket = baileys.default;
 
@@ -47,6 +48,8 @@ type ManagedSession = {
   restarting: boolean;
   restartPromise: Promise<void> | null;
   pendingCredsSave: Promise<void>;
+  fencingToken: number;
+  leaseTimer: NodeJS.Timeout;
 };
 
 const logger = pino({ level: process.env.LOG_LEVEL ?? "info" });
@@ -98,6 +101,7 @@ class SessionManager {
     // Nunca deixar dois sockets vivos para a mesma empresa.
     const previous = this.sessions.get(empresaId);
     if (previous) {
+      clearInterval(previous.leaseTimer);
       previous.intentionalClose = true;
       this.sessions.delete(empresaId);
       try { previous.socket.end(undefined); } catch (error) {
@@ -106,6 +110,7 @@ class SessionManager {
       await previous.pendingCredsSave.catch(() => undefined);
     }
 
+    const fencingToken = await acquireSessionLease(empresaId);
     const auth = await useSupabaseAuthState(supabase, empresaId);
     let version: [number, number, number];
     try {
@@ -145,7 +150,28 @@ class SessionManager {
       restarting: false,
       restartPromise: null,
       pendingCredsSave: Promise.resolve(),
+      fencingToken,
+      leaseTimer: setInterval(() => {
+        void renewSessionLease(empresaId, fencingToken).then((owned) => {
+          if (owned || this.sessions.get(empresaId) !== managed) return;
+          clearInterval(managed.leaseTimer);
+          managed.intentionalClose = true;
+          this.sessions.delete(empresaId);
+          try { managed.socket.end(undefined); } catch { /* ownership already lost */ }
+          logger.error({ empresaId, fencingToken }, "Ownership distribuído da sessão foi perdido; socket encerrado");
+        }).catch((error: unknown) => {
+          // Fail closed: without confirmation of the lease, this process must not keep the socket.
+          if (this.sessions.get(empresaId) === managed) {
+            clearInterval(managed.leaseTimer);
+            managed.intentionalClose = true;
+            this.sessions.delete(empresaId);
+            try { managed.socket.end(undefined); } catch { /* socket already closed */ }
+          }
+          logger.error({ empresaId, fencingToken, error }, "Ownership não pôde ser confirmado; socket encerrado por segurança");
+        });
+      }, 20_000),
     };
+    managed.leaseTimer.unref?.();
     this.sessions.set(empresaId, managed);
 
     socket.ev.on("creds.update", () => {
@@ -271,6 +297,7 @@ class SessionManager {
     await managed.auth.saveCreds();
 
     if (this.sessions.get(empresaId) !== managed) return;
+    clearInterval(managed.leaseTimer);
     managed.intentionalClose = true;
     this.sessions.delete(empresaId);
     try { managed.socket.end(undefined); } catch { /* socket já encerrado pelo 515 */ }
@@ -360,37 +387,62 @@ class SessionManager {
   async disconnect(empresaId: string, clearCredentials = false): Promise<void> {
     this.assertEmpresaId(empresaId);
     const managed = this.sessions.get(empresaId);
-    if (managed) {
-      managed.intentionalClose = true;
-      this.sessions.delete(empresaId);
-      try { managed.socket.end(undefined); } catch { /* já encerrado */ }
-      await managed.pendingCredsSave.catch((error: unknown) => {
-        logger.warn({ empresaId, error }, "Falha numa gravação pendente durante desligamento manual");
-      });
-      if (clearCredentials) await managed.auth.clear();
-    } else if (clearCredentials) {
-      const auth = await useSupabaseAuthState(supabase, empresaId);
-      await auth.clear();
-    }
+    const fencingToken = managed?.fencingToken ?? await acquireSessionLease(empresaId);
+    try {
+      if (managed) {
+        clearInterval(managed.leaseTimer);
+        managed.intentionalClose = true;
+        this.sessions.delete(empresaId);
+        try { managed.socket.end(undefined); } catch { /* já encerrado */ }
+        await managed.pendingCredsSave.catch((error: unknown) => {
+          logger.warn({ empresaId, error }, "Falha numa gravação pendente durante desligamento manual");
+        });
+        if (clearCredentials) await managed.auth.clear();
+      } else if (clearCredentials) {
+        const auth = await useSupabaseAuthState(supabase, empresaId);
+        await auth.clear();
+      }
 
-    await supabase.from("whatsapp_connections").upsert({
-      company_id: empresaId,
-      status: "desconectado",
-      qr_code_data: null,
-      pairing_code: null,
-      last_activity_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    }, { onConflict: "company_id" }).throwOnError();
+      await supabase.from("whatsapp_connections").upsert({
+        company_id: empresaId,
+        status: "desconectado",
+        qr_code_data: null,
+        pairing_code: null,
+        last_activity_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }, { onConflict: "company_id" }).throwOnError();
+    } finally {
+      await releaseSessionLease(empresaId, fencingToken);
+    }
   }
 
-  getStatus(empresaId: string): SessionSnapshot {
+  async shutdown(): Promise<void> {
+    const ids = [...this.sessions.keys()];
+    await Promise.allSettled(ids.map((companyId) => this.disconnect(companyId, false)));
+  }
+
+  async getStatus(empresaId: string): Promise<SessionSnapshot> {
     this.assertEmpresaId(empresaId);
     const managed = this.sessions.get(empresaId);
-    if (!managed) return {
-      empresaId, status: "desconectado", phoneNumber: null,
-      qrCodeDataUrl: null, pairingCode: null, lastActivityAt: null, lastError: null,
+    if (managed) return this.snapshot(empresaId, managed);
+
+    // Another Railway replica may own this tenant's socket. Read the shared status row.
+    const { data, error } = await supabase.from("whatsapp_connections")
+      .select("status, phone_number, qr_code_data, pairing_code, last_activity_at")
+      .eq("company_id", empresaId)
+      .maybeSingle();
+    if (error) throw new Error(`Falha ao consultar estado partilhado da sessão: ${error.message}`);
+    const status = data?.status;
+    const allowed: WhatsAppSessionStatus[] = ["conectado", "desconectado", "aguardando_qr", "conectando", "erro"];
+    return {
+      empresaId,
+      status: allowed.includes(status as WhatsAppSessionStatus) ? status as WhatsAppSessionStatus : "desconectado",
+      phoneNumber: data?.phone_number ?? null,
+      qrCodeDataUrl: data?.qr_code_data ?? null,
+      pairingCode: data?.pairing_code ?? null,
+      lastActivityAt: data?.last_activity_at ?? null,
+      lastError: null,
     };
-    return this.snapshot(empresaId, managed);
   }
 
   private snapshot(empresaId: string, managed: ManagedSession): SessionSnapshot {
@@ -407,6 +459,8 @@ class SessionManager {
 
   private async persistStatus(empresaId: string, managed: ManagedSession): Promise<void> {
     if (this.sessions.get(empresaId) !== managed) return;
+    const stillOwner = await renewSessionLease(empresaId, managed.fencingToken);
+    if (!stillOwner) return;
     await supabase.from("whatsapp_connections").upsert({
       company_id: empresaId,
       status: managed.status === "conectando" ? "aguardando_qr" : managed.status,

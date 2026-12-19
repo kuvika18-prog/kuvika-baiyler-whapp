@@ -40,10 +40,10 @@ async function authenticate(req: AuthenticatedRequest, res: Response, next: Next
   }
 }
 
-async function authorizeCompany(userId: string, companyId: string): Promise<boolean> {
+async function authorizeCompany(userId: string, companyId: string): Promise<{ role: string } | null> {
   const { data, error } = await supabase
     .from("company_members")
-    .select("company_id")
+    .select("company_id, role")
     .eq("user_id", userId)
     .eq("company_id", companyId)
     .eq("link_status", "ativo")
@@ -57,7 +57,12 @@ async function authorizeCompany(userId: string, companyId: string): Promise<bool
     );
     throw new Error("Não foi possível validar o acesso à empresa no Supabase.");
   }
-  return Boolean(data);
+  return data ? { role: String(data.role ?? "") } : null;
+}
+
+async function requireWhatsAppManager(userId: string, companyId: string): Promise<boolean> {
+  const membership = await authorizeCompany(userId, companyId);
+  return membership?.role === "owner" || membership?.role === "manager";
 }
 
 router.use(authenticate);
@@ -65,10 +70,17 @@ router.use(authenticate);
 router.get("/whatsapp/:companyId/status", async (req: AuthenticatedRequest, res) => {
   const companyId = String(req.params.companyId);
   try {
-    if (!await authorizeCompany(req.authUserId!, companyId)) {
+    const membership = await authorizeCompany(req.authUserId!, companyId);
+    if (!membership) {
       return res.status(403).json({ error: "A conta autenticada não tem uma associação ativa a esta empresa." });
     }
-    return res.json(sessionManager.getStatus(companyId));
+    const snapshot = await sessionManager.getStatus(companyId);
+    // QR and pairing codes are bearer credentials: only the company owner may view them.
+    if (!["owner", "manager"].includes(membership.role)) {
+      snapshot.qrCodeDataUrl = null;
+      snapshot.pairingCode = null;
+    }
+    return res.json(snapshot);
   } catch (error) {
     logger.error({ error: errorDetails(error), companyId, userId: req.authUserId }, "Falha ao consultar sessão WhatsApp");
     return res.status(503).json({ error: error instanceof Error ? error.message : "Falha ao consultar sessão WhatsApp." });
@@ -80,7 +92,7 @@ router.post("/whatsapp/pairing-code", async (req: AuthenticatedRequest, res) => 
   const phoneNumber = typeof req.body?.phoneNumber === "string" ? req.body.phoneNumber : "";
   try {
     if (!empresaId) return res.status(400).json({ error: "empresaId é obrigatório." });
-    if (!await authorizeCompany(req.authUserId!, empresaId)) {
+    if (!await requireWhatsAppManager(req.authUserId!, empresaId)) {
       return res.status(403).json({ error: "A conta autenticada não tem uma associação ativa a esta empresa." });
     }
     const snapshot = await sessionManager.requestPairingCode(empresaId, phoneNumber);
@@ -94,7 +106,7 @@ router.post("/whatsapp/pairing-code", async (req: AuthenticatedRequest, res) => 
 router.post("/whatsapp/:companyId/connect", async (req: AuthenticatedRequest, res) => {
   const companyId = String(req.params.companyId);
   try {
-    if (!await authorizeCompany(req.authUserId!, companyId)) {
+    if (!await requireWhatsAppManager(req.authUserId!, companyId)) {
       return res.status(403).json({ error: "A conta autenticada não tem uma associação ativa a esta empresa." });
     }
     if (req.body?.method === "qr") {
@@ -116,7 +128,7 @@ router.post("/whatsapp/:companyId/connect", async (req: AuthenticatedRequest, re
 router.post("/whatsapp/:companyId/disconnect", async (req: AuthenticatedRequest, res) => {
   const companyId = String(req.params.companyId);
   try {
-    if (!await authorizeCompany(req.authUserId!, companyId)) {
+    if (!await requireWhatsAppManager(req.authUserId!, companyId)) {
       return res.status(403).json({ error: "A conta autenticada não tem uma associação ativa a esta empresa." });
     }
     await sessionManager.disconnect(companyId, req.body?.clearCredentials === true);
