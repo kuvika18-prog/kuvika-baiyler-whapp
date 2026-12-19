@@ -74,7 +74,7 @@ export async function auditReceipt(buffer: Buffer, text: string, empresaId: stri
   if (status === "aprovado" && score < 75) status = "suspeito";
   const certificate: AuditCertificate = {
     version: "1.0", score, status, checked_at: new Date().toISOString(), findings, warnings, bank: parsed.bankName,
-    extracted: { amount: parsed.amount, reference: parsed.reference, destination_iban: parsed.destinationIban, originator_name: parsed.originatorName, transaction_at: parsed.transactionAt },
+    extracted: { amount: parsed.amount, reference: parsed.reference, destination_iban: parsed.destinationIban, originator_name: parsed.originatorName, originator_phone: parsed.originatorPhone, transaction_at: parsed.transactionAt },
   };
   return { status, score, certificate, metadata, parsed, sha256 };
 }
