@@ -37,13 +37,31 @@ export const contentStreamSignal: Signal = {
           }
         }
 
-        const moneyItems = textContent.items.flatMap((item) => {
+        const moneyFamilies = textContent.items.flatMap((item) => {
           if (!("str" in item) || typeof item.str !== "string" ||
-              !/\\d[\\d. ]*,\\d{2}/.test(item.str)) return [];
-          return [{ text: item.str, font: "fontName" in item ? String(item.fontName) : "" }];
+              !/\d[\d. ]*,\d{2}/.test(item.str) ||
+              !("fontName" in item) || typeof item.fontName !== "string") return [];
+
+          // Resolve PDF.js' internal font id to its descriptor when possible.
+          // Style suffixes are removed so Regular/Bold/Italic remain one family.
+          let rawName = item.fontName;
+          try {
+            const descriptor = page.commonObjs.get(item.fontName) as {
+              name?: string; fallbackName?: string; loadedName?: string;
+            };
+            rawName = descriptor.name ?? descriptor.fallbackName ??
+              descriptor.loadedName ?? rawName;
+          } catch {
+            // Keep the PDF.js font id as a conservative fallback.
+          }
+          const family = rawName
+            .replace(/^[A-Z]{6}\+/, "")
+            .replace(/[-,_ ]?(bold|black|heavy|regular|medium|light|italic|oblique|semibold|demi|book|roman)$/i, "")
+            .replace(/[^a-z0-9]/gi, "")
+            .toLowerCase();
+          return family ? [family] : [];
         });
-        if (moneyItems.some((item) => item.font) &&
-            new Set(moneyItems.map((item) => item.font)).size > 1) {
+        if (new Set(moneyFamilies).size > 2) {
           fontAnomaly = true;
         }
         page.cleanup();

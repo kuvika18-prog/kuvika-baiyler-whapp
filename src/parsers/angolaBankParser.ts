@@ -55,11 +55,29 @@ function parseAmount(value: string | null): number | null {
 
 function parseAngolaDate(value: string | null): string | null {
   if (!value) return null;
-  const match = value.match(/^(\d{2})[/-](\d{2})[/-](\d{4})(?:[ T]+(\d{2}:\d{2}(?::\d{2})?))?$/);
-  if (!match) return null;
-  const [, day, month, year, time = "00:00:00"] = match;
-  const date = new Date(`${year}-${month}-${day}T${time.length === 5 ? `${time}:00` : time}+01:00`);
-  return Number.isNaN(date.getTime()) ? null : date.toISOString();
+  const normalized = value.trim();
+  const iso = normalized.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T]+(\d{2}:\d{2}(?::\d{2})?))?$/);
+  const dmy = normalized.match(/^(\d{2})[/-](\d{2})[/-](\d{4})(?:[ T]+(\d{2}:\d{2}(?::\d{2})?))?$/);
+  if (!iso && !dmy) return null;
+
+  const year = Number(iso ? iso[1] : dmy![3]);
+  const month = Number(iso ? iso[2] : dmy![2]);
+  const day = Number(iso ? iso[3] : dmy![1]);
+  const time = (iso ? iso[4] : dmy![4]) ?? "00:00:00";
+  const [hour, minute, second = "00"] = time.split(":");
+  const hours = Number(hour);
+  const minutes = Number(minute);
+  const seconds = Number(second);
+  const localDate = new Date(Date.UTC(year, month - 1, day, hours, minutes, seconds));
+
+  if (
+    localDate.getUTCFullYear() !== year ||
+    localDate.getUTCMonth() !== month - 1 ||
+    localDate.getUTCDate() !== day ||
+    hours > 23 || minutes > 59 || seconds > 59
+  ) return null;
+
+  return new Date(localDate.getTime() - 60 * 60 * 1000).toISOString();
 }
 
 export function parseAngolaBankReceipt(text: string): ParsedAngolaReceipt {
@@ -111,7 +129,7 @@ export function parseAngolaBankReceipt(text: string): ParsedAngolaReceipt {
   const originatorPhone = originatorPhoneRaw ? normalizeAngolaPhone(originatorPhoneRaw) : null;
 
   const dateValue = firstMatch(compact, [
-    /(?:Data(?:\s+da\s+Opera(?:ç|c)[ãa]o)?|Data\/Hora|Data\s+e\s+Hora)\s*[:\-]?\s*(\d{2}[/-]\d{2}[/-]\d{4}(?:[ T]+\d{2}:\d{2}(?::\d{2})?)?)/i,
+    /(?:Data(?:\s+da\s+Opera(?:ç|c)[ãa]o)?|Data\/Hora|Data\s+e\s+Hora)\s*[:\-]?\s*((?:\d{4}-\d{2}-\d{2}|\d{2}[/-]\d{2}[/-]\d{4})(?:[ T]+\d{2}:\d{2}(?::\d{2})?)?)/i,
   ]);
   const transactionAt = parseAngolaDate(dateValue);
 
