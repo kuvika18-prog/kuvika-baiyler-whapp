@@ -27,7 +27,7 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     company_id: context.empresaId,
     source: "whatsapp",
     customer_name: audit.parsed.originatorName ?? context.pushName,
-    customer_phone: context.remoteJid,
+    customer_phone: audit.parsed.originatorPhone ?? context.remoteJid,
     bank_code: audit.parsed.bankCode,
     payment_method: audit.parsed.paymentMethod,
     reference: audit.certificate.findings.some((finding) => finding.toLowerCase().includes("referência da operação já consta"))
@@ -60,6 +60,7 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     file_size_bytes: buffer.length,
     destination_iban: audit.parsed.destinationIban,
     originator_name: audit.parsed.originatorName,
+    originator_phone: audit.parsed.originatorPhone,
   }).select("id").single();
 
   if (error) {
