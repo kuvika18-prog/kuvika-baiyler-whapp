@@ -74,7 +74,7 @@ router.get("/whatsapp/:companyId/status", async (req: AuthenticatedRequest, res)
     if (!membership) {
       return res.status(403).json({ error: "A conta autenticada não tem uma associação ativa a esta empresa." });
     }
-    const snapshot = sessionManager.getStatus(companyId);
+    const snapshot = await sessionManager.getStatus(companyId);
     // QR and pairing codes are bearer credentials: only the company owner may view them.
     if (membership.role !== "owner") {
       snapshot.qrCodeDataUrl = null;
