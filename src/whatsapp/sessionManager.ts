@@ -35,6 +35,7 @@ type ManagedSession = {
   lastActivityAt: string | null;
   lastError: string | null;
   starting: boolean;
+  connectionReady: boolean;
 };
 
 const logger = pino({ level: process.env.LOG_LEVEL ?? "info" });
@@ -129,6 +130,7 @@ class SessionManager {
       lastActivityAt: new Date().toISOString(),
       lastError: null,
       starting: true,
+      connectionReady: false,
     };
 
     this.sessions.set(empresaId, managed);
@@ -142,6 +144,10 @@ class SessionManager {
 
     socket.ev.on("connection.update", (update: Partial<ConnectionState>) => {
       managed.lastActivityAt = new Date().toISOString();
+
+      if (update.connection === "connecting" || update.qr) {
+        managed.connectionReady = true;
+      }
 
       if (update.qr) {
         managed.status = "aguardando_qr";
@@ -194,6 +200,42 @@ class SessionManager {
     return this.snapshot(empresaId, managed);
   }
 
+  private waitForConnectionReady(
+    empresaId: string,
+    managed: ManagedSession,
+    timeoutMs: number,
+  ): Promise<void> {
+    if (managed.connectionReady) return Promise.resolve();
+
+    return new Promise((resolve, reject) => {
+      const cleanup = () => {
+        clearTimeout(timer);
+        managed.socket.ev.off("connection.update", onUpdate);
+      };
+      const onUpdate = (update: Partial<ConnectionState>) => {
+        if (update.connection === "connecting" || update.qr) {
+          managed.connectionReady = true;
+          cleanup();
+          resolve();
+        } else if (update.connection === "close") {
+          cleanup();
+          const error = update.lastDisconnect?.error;
+          reject(error instanceof Error ? error : new Error("A ligação ao WhatsApp foi encerrada antes do emparelhamento."));
+        }
+      };
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Error("O WhatsApp não abriu o canal de ligação a tempo. Tente novamente."));
+      }, timeoutMs);
+
+      managed.socket.ev.on("connection.update", onUpdate);
+      if (managed.connectionReady) {
+        cleanup();
+        resolve();
+      }
+    });
+  }
+
   async requestPairingCode(empresaId: string, phoneNumber: string): Promise<SessionSnapshot> {
     this.assertEmpresaId(empresaId);
     const normalized = phoneNumber.replace(/\D/g, "");
@@ -204,6 +246,11 @@ class SessionManager {
     const managed = this.sessions.get(empresaId);
     if (!managed) throw new Error("A sessão WhatsApp não foi inicializada.");
     if (managed.status === "conectado") throw new Error("Esta empresa já tem uma sessão WhatsApp ligada.");
+
+    // Baileys creates the socket before its WebSocket transport is ready.
+    // Calling requestPairingCode immediately can fail with 428 "Connection Closed".
+    // Wait until Baileys emits its connecting/QR update before sending the pairing IQ.
+    await this.waitForConnectionReady(empresaId, managed, 15_000);
     const code = await managed.socket.requestPairingCode(normalized);
     managed.pairingCode = code.replace(/(.{4})/g, "$1-").replace(/-$/, "");
     managed.qrCodeDataUrl = null;
