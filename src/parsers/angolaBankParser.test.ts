@@ -108,7 +108,7 @@ test("parses BFA recipient mobile number and labels the channel", () => {
     "Nº de Telemóvel Destinatário 938 147 993",
     "Transacção 26788642",
     "Montante: 1.500,00 Kz",
-  ].join("\\n"));
+  ].join("\n"));
 
   assert.equal(parsed.destinationPhone, "938147993");
   assert.equal(parsed.beneficiaryName, "JOSE CHAMUENE CAPAMBA");
