@@ -130,7 +130,7 @@ export function parseAngolaBankReceipt(text: string): ParsedAngolaReceipt {
   const originatorPhone = originatorPhoneRaw ? normalizeAngolaPhone(originatorPhoneRaw) : null;
 
   const dateValue = firstMatch(compact, [
-    /(?:Data(?:\\s+da\\s+Opera(?:ç|c)[ãa]o)?|Data\\/Hora|Data\\s+e\\s+Hora)\\s*[:\\-]?\\s*((?:\\d{4}-\\d{2}-\\d{2}|\\d{2}[/-]\\d{2}[/-]\\d{4})(?:[ T]+\\d{2}:\\d{2}(?::\\d{2})?)?)/i,
+    /(?:Data(?:\s+da\s+Opera(?:ç|c)[ãa]o)?|Data\/Hora|Data\s+e\s+Hora)\s*[:\-]?\s*((?:\d{4}-\d{2}-\d{2}|\d{2}[/-]\d{2}[/-]\d{4})(?:[ T]+\d{2}:\d{2}(?::\d{2})?)?)/i,
   ]);
   const transactionAt = parseAngolaDate(dateValue);
 
