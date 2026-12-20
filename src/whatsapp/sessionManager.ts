@@ -409,6 +409,24 @@ class SessionManager {
     return this.snapshot(empresaId, managed);
   }
 
+  async sendTextMessage(empresaId: string, phoneNumber: string, message: string): Promise<void> {
+    this.assertEmpresaId(empresaId);
+    const normalizedPhone = phoneNumber.replace(/\D/g, "");
+    if (!/^\d{9,15}$/.test(normalizedPhone)) {
+      throw new Error("Número destinatário inválido. Use indicativo internacional e apenas dígitos.");
+    }
+    const text = message.trim();
+    if (!text || text.length > 1500) {
+      throw new Error("A mensagem deve conter entre 1 e 1500 caracteres.");
+    }
+    const managed = this.sessions.get(empresaId);
+    if (!managed || managed.status !== "conectado") {
+      throw new Error("O WhatsApp desta empresa não está conectado.");
+    }
+    await managed.socket.sendMessage(`${normalizedPhone}@s.whatsapp.net`, { text });
+    managed.lastActivityAt = new Date().toISOString();
+  }
+
   async disconnect(empresaId: string, clearCredentials = false): Promise<void> {
     this.assertEmpresaId(empresaId);
     const managed = this.sessions.get(empresaId);
