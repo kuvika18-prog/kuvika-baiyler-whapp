@@ -72,16 +72,46 @@ router.post("/accountant/whatsapp/:companyId/message", async (req: Authenticated
   const companyId = String(req.params.companyId);
   const phoneNumber = typeof req.body?.phoneNumber === "string" ? req.body.phoneNumber : "";
   const message = typeof req.body?.message === "string" ? req.body.message : "";
+  const requestId = typeof req.body?.requestId === "string" ? req.body.requestId : "";
   try {
     const membership = await authorizeCompany(req.authUserId!, companyId);
     if (!membership || !["accountant", "owner", "manager"].includes(membership.role)) {
       return res.status(403).json({ error: "A conta não tem uma associação ativa autorizada a esta empresa." });
     }
-    if (!/^\+?[0-9\s().-]{9,24}$/.test(phoneNumber) || message.trim().length < 1 || message.length > 1500) {
-      return res.status(400).json({ error: "Indique um número internacional válido e uma mensagem até 1500 caracteres." });
+    if (!requestId || !/^\+?[0-9\s().-]{9,24}$/.test(phoneNumber) || message.trim().length < 1 || message.length > 1500) {
+      return res.status(400).json({ error: "É necessário um pedido registado, um número internacional válido e uma mensagem até 1500 caracteres." });
     }
+    const { data: request, error: requestError } = await supabase
+      .from("solicitacoes_contabilista")
+      .select("id,company_id,contabilista_id,mensagem,canal_solicitacao,enviado_em,status")
+      .eq("id", requestId)
+      .eq("company_id", companyId)
+      .eq("contabilista_id", req.authUserId!)
+      .maybeSingle();
+    if (requestError) throw requestError;
+    if (!request || request.status !== "pendente" || request.canal_solicitacao !== "whatsapp" || request.enviado_em) {
+      return res.status(409).json({ error: "O pedido não existe, já foi enviado ou não está autorizado para envio WhatsApp." });
+    }
+    if (!message.startsWith(request.mensagem)) {
+      return res.status(400).json({ error: "A mensagem enviada não corresponde ao pedido registado." });
+    }
+    const since = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+    const { count: recentCount, error: rateError } = await supabase
+      .from("solicitacoes_contabilista")
+      .select("id", { count: "exact", head: true })
+      .eq("contabilista_id", req.authUserId!)
+      .gte("created_at", since);
+    if (rateError) throw rateError;
+    if ((recentCount ?? 0) > 5) return res.status(429).json({ error: "Limite de pedidos WhatsApp atingido. Aguarde antes de enviar outro." });
+
     await sessionManager.sendTextMessage(companyId, phoneNumber, message);
-    return res.status(202).json({ sent: true, sentAt: new Date().toISOString() });
+    const sentAt = new Date().toISOString();
+    const { error: updateError } = await supabase.from("solicitacoes_contabilista")
+      .update({ enviado_em: sentAt })
+      .eq("id", requestId)
+      .is("enviado_em", null);
+    if (updateError) throw updateError;
+    return res.status(202).json({ sent: true, sentAt });
   } catch (error) {
     logger.error({ error: errorDetails(error), companyId, userId: req.authUserId }, "Falha ao enviar solicitação WhatsApp do contabilista");
     return res.status(400).json({ error: error instanceof Error ? error.message : "Não foi possível enviar a solicitação WhatsApp." });
