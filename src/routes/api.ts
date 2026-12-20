@@ -57,11 +57,12 @@ async function authorizeCompany(userId: string, companyId: string): Promise<{ ro
     );
     throw new Error("Não foi possível validar o acesso à empresa no Supabase.");
   }
-  if (data) return { role: String(data.role ?? "") };
+  // Preserve owner/manager privileges, but prefer the canonical active
+  // accountant_clients link over any legacy operator membership for accountants.
+  if (data && ["owner", "manager"].includes(String(data.role ?? ""))) {
+    return { role: String(data.role) };
+  }
 
-  // The new accountant_clients ledger is the canonical relationship for
-  // transferred accountants. Keep company_members as a compatibility path
-  // for older tenants while denying revoked links immediately.
   const { data: accountantLink, error: accountantLinkError } = await supabase
     .from("accountant_clients")
     .select("accountant_user_id, status, profiles!accountant_clients_accountant_user_id_fkey(is_active)")
@@ -77,7 +78,8 @@ async function authorizeCompany(userId: string, companyId: string): Promise<{ ro
     throw new Error("Não foi possível validar o vínculo do contabilista no Supabase.");
   }
   const profile = accountantLink?.profiles as { is_active?: boolean } | null;
-  return accountantLink && profile?.is_active !== false ? { role: "accountant" } : null;
+  if (accountantLink && profile?.is_active !== false) return { role: "accountant" };
+  return data ? { role: String(data.role ?? "") } : null;
 }
 
 async function requireWhatsAppManager(userId: string, companyId: string): Promise<boolean> {
