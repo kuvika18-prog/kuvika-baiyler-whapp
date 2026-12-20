@@ -102,7 +102,7 @@ router.post("/accountant/whatsapp/:companyId/message", async (req: Authenticated
       .eq("contabilista_id", req.authUserId!)
       .gte("created_at", since);
     if (rateError) throw rateError;
-    if ((recentCount ?? 0) > 5) return res.status(429).json({ error: "Limite de pedidos WhatsApp atingido. Aguarde antes de enviar outro." });
+    if ((recentCount ?? 0) > 5) throw new Error("Limite de pedidos WhatsApp atingido. Aguarde antes de enviar outro.");
 
     const sentAt = new Date().toISOString();
     const { data: claimed, error: claimError } = await supabase.from("solicitacoes_contabilista")
