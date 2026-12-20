@@ -141,7 +141,7 @@ router.post("/whatsapp/:companyId/disconnect", async (req: AuthenticatedRequest,
 
 
 router.post("/webhooks/bank-alert", async (req: AuthenticatedRequest, res) => {
-  const allowedPackages = (process.env.KUVIKA_ALERT_ALLOWED_PACKAGES ?? "ao.emis.mcxexpress")
+  const allowedPackages = (process.env.KUVIKA_ALERT_ALLOWED_PACKAGES ?? "com.sibsint.mcxwallet")
     .split(",").map((value) => value.trim()).filter(Boolean);
   const sourcePackage = typeof req.body?.source_package === "string" ? req.body.source_package : "";
   const eventType = typeof req.body?.event_type === "string" ? req.body.event_type.toLowerCase() : "";
@@ -149,7 +149,7 @@ router.post("/webhooks/bank-alert", async (req: AuthenticatedRequest, res) => {
   const notificationKey = typeof req.body?.notification_key === "string" ? req.body.notification_key.slice(0, 160) : "";
   const amountRaw = typeof req.body?.amount_text === "string" ? req.body.amount_text : null;
   const amountText = amountRaw && /^[0-9.,]{1,24}$/.test(amountRaw) ? amountRaw : null;
-  const validEvents = new Set(["recebeu", "transferência", "transferencia", "crédito", "credito"]);
+  const validEvents = new Set(["recebeu", "recebimento", "transferência", "transferencia", "crédito", "credito", "pagamento recebido", "transferência recebida", "transferencia recebida"]);
 
   if (!allowedPackages.includes(sourcePackage)) {
     return res.status(403).json({ error: "Origem de notificação não autorizada." });
