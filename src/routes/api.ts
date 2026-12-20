@@ -126,8 +126,18 @@ router.post("/accountant/whatsapp/:companyId/message", async (req: Authenticated
     }
     return res.status(202).json({ sent: true, sentAt });
   } catch (error) {
+    const reason = error instanceof Error ? error.message : "Não foi possível enviar a solicitação WhatsApp.";
+    if (requestId && req.authUserId) {
+      const { error: recordError } = await supabase.from("solicitacoes_contabilista")
+        .update({ enviado_em: null, canal_solicitacao: "painel", resposta: reason })
+        .eq("id", requestId)
+        .eq("company_id", companyId)
+        .eq("contabilista_id", req.authUserId)
+        .is("enviado_em", null);
+      if (recordError) logger.error({ error: errorDetails(recordError), requestId }, "Falha ao registar erro do pedido WhatsApp");
+    }
     logger.error({ error: errorDetails(error), companyId, userId: req.authUserId }, "Falha ao enviar solicitação WhatsApp do contabilista");
-    return res.status(400).json({ error: error instanceof Error ? error.message : "Não foi possível enviar a solicitação WhatsApp." });
+    return res.status(400).json({ error: reason });
   }
 });
 
