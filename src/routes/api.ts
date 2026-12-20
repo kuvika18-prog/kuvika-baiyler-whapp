@@ -104,13 +104,26 @@ router.post("/accountant/whatsapp/:companyId/message", async (req: Authenticated
     if (rateError) throw rateError;
     if ((recentCount ?? 0) > 5) return res.status(429).json({ error: "Limite de pedidos WhatsApp atingido. Aguarde antes de enviar outro." });
 
-    await sessionManager.sendTextMessage(companyId, phoneNumber, message);
     const sentAt = new Date().toISOString();
-    const { error: updateError } = await supabase.from("solicitacoes_contabilista")
+    const { data: claimed, error: claimError } = await supabase.from("solicitacoes_contabilista")
       .update({ enviado_em: sentAt })
       .eq("id", requestId)
-      .is("enviado_em", null);
-    if (updateError) throw updateError;
+      .is("enviado_em", null)
+      .select("id")
+      .maybeSingle();
+    if (claimError) throw claimError;
+    if (!claimed) return res.status(409).json({ error: "Este pedido já está a ser enviado ou já foi processado." });
+
+    try {
+      await sessionManager.sendTextMessage(companyId, phoneNumber, message);
+    } catch (sendError) {
+      const reason = sendError instanceof Error ? sendError.message : "Falha ao enviar WhatsApp.";
+      const { error: releaseError } = await supabase.from("solicitacoes_contabilista")
+        .update({ enviado_em: null, canal_solicitacao: "painel", resposta: reason })
+        .eq("id", requestId);
+      if (releaseError) logger.error({ error: errorDetails(releaseError), requestId }, "Falha ao libertar pedido WhatsApp após erro de envio");
+      throw sendError;
+    }
     return res.status(202).json({ sent: true, sentAt });
   } catch (error) {
     logger.error({ error: errorDetails(error), companyId, userId: req.authUserId }, "Falha ao enviar solicitação WhatsApp do contabilista");
