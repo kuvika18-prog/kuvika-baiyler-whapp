@@ -141,8 +141,7 @@ router.post("/whatsapp/:companyId/disconnect", async (req: AuthenticatedRequest,
 
 
 router.post("/webhooks/bank-alert", async (req: AuthenticatedRequest, res) => {
-  const allowedPackages = (process.env.KUVIKA_ALERT_ALLOWED_PACKAGES ?? "com.sibsint.mcxwallet")
-    .split(",").map((value) => value.trim()).filter(Boolean);
+  const allowedPackages = ["com.sibsint.mcxwallet"];
   const sourcePackage = typeof req.body?.source_package === "string" ? req.body.source_package : "";
   const eventType = typeof req.body?.event_type === "string" ? req.body.event_type.toLowerCase() : "";
   const deviceTimestamp = Number(req.body?.device_timestamp);
