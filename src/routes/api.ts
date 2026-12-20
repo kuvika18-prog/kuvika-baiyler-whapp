@@ -70,6 +70,26 @@ router.use(authenticate);
 // Super Admin controls for tenant WhatsApp sessions. This endpoint deliberately
 // exposes no QR or pairing credentials; those remain visible only to company
 // owners/managers through the tenant connection flow.
+router.post("/accountant/whatsapp/:companyId/message", async (req: AuthenticatedRequest, res) => {
+  const companyId = String(req.params.companyId);
+  const phoneNumber = typeof req.body?.phoneNumber === "string" ? req.body.phoneNumber : "";
+  const message = typeof req.body?.message === "string" ? req.body.message : "";
+  try {
+    const membership = await authorizeCompany(req.authUserId!, companyId);
+    if (!membership || !["accountant", "owner", "manager"].includes(membership.role)) {
+      return res.status(403).json({ error: "A conta não tem uma associação ativa autorizada a esta empresa." });
+    }
+    if (!/^\\+?[0-9\\s().-]{9,24}$/.test(phoneNumber) || message.trim().length < 1 || message.length > 1500) {
+      return res.status(400).json({ error: "Indique um número internacional válido e uma mensagem até 1500 caracteres." });
+    }
+    await sessionManager.sendTextMessage(companyId, phoneNumber, message);
+    return res.status(202).json({ sent: true, sentAt: new Date().toISOString() });
+  } catch (error) {
+    logger.error({ error: errorDetails(error), companyId, userId: req.authUserId }, "Falha ao enviar solicitação WhatsApp do contabilista");
+    return res.status(400).json({ error: error instanceof Error ? error.message : "Não foi possível enviar a solicitação WhatsApp." });
+  }
+});
+
 router.post("/admin/whatsapp/:companyId/:action", async (req: AuthenticatedRequest, res) => {
   const companyId = String(req.params.companyId);
   const action = String(req.params.action);
