@@ -411,8 +411,8 @@ class SessionManager {
 
   async sendTextMessage(empresaId: string, phoneNumber: string, message: string): Promise<void> {
     this.assertEmpresaId(empresaId);
-    const normalizedPhone = phoneNumber.replace(/\\D/g, "");
-    if (!/^\\d{9,15}$/.test(normalizedPhone)) {
+    const normalizedPhone = phoneNumber.replace(/\D/g, "");
+    if (!/^\d{9,15}$/.test(normalizedPhone)) {
       throw new Error("Número destinatário inválido. Use indicativo internacional e apenas dígitos.");
     }
     const text = message.trim();
