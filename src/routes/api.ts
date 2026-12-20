@@ -67,9 +67,7 @@ async function requireWhatsAppManager(userId: string, companyId: string): Promis
 
 router.use(authenticate);
 
-// Super Admin controls for tenant WhatsApp sessions. This endpoint deliberately
-// exposes no QR or pairing credentials; those remain visible only to company
-// owners/managers through the tenant connection flow.
+// Accountant requests use the active company membership and never expose session credentials.
 router.post("/accountant/whatsapp/:companyId/message", async (req: AuthenticatedRequest, res) => {
   const companyId = String(req.params.companyId);
   const phoneNumber = typeof req.body?.phoneNumber === "string" ? req.body.phoneNumber : "";
@@ -79,7 +77,7 @@ router.post("/accountant/whatsapp/:companyId/message", async (req: Authenticated
     if (!membership || !["accountant", "owner", "manager"].includes(membership.role)) {
       return res.status(403).json({ error: "A conta não tem uma associação ativa autorizada a esta empresa." });
     }
-    if (!/^\\+?[0-9\\s().-]{9,24}$/.test(phoneNumber) || message.trim().length < 1 || message.length > 1500) {
+    if (!/^\+?[0-9\s().-]{9,24}$/.test(phoneNumber) || message.trim().length < 1 || message.length > 1500) {
       return res.status(400).json({ error: "Indique um número internacional válido e uma mensagem até 1500 caracteres." });
     }
     await sessionManager.sendTextMessage(companyId, phoneNumber, message);
@@ -90,6 +88,7 @@ router.post("/accountant/whatsapp/:companyId/message", async (req: Authenticated
   }
 });
 
+// Super Admin controls for tenant sessions; QR/pairing credentials remain private to the company.
 router.post("/admin/whatsapp/:companyId/:action", async (req: AuthenticatedRequest, res) => {
   const companyId = String(req.params.companyId);
   const action = String(req.params.action);
