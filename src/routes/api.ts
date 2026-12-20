@@ -67,6 +67,38 @@ async function requireWhatsAppManager(userId: string, companyId: string): Promis
 
 router.use(authenticate);
 
+// Super Admin controls for tenant WhatsApp sessions. This endpoint deliberately
+// exposes no QR or pairing credentials; those remain visible only to company
+// owners/managers through the tenant connection flow.
+router.post("/admin/whatsapp/:companyId/:action", async (req: AuthenticatedRequest, res) => {
+  const companyId = String(req.params.companyId);
+  const action = String(req.params.action);
+  try {
+    const { data: actor, error: actorError } = await supabase
+      .from("profiles")
+      .select("role,is_active")
+      .eq("id", req.authUserId!)
+      .maybeSingle();
+    if (actorError) throw actorError;
+    if (actor?.role !== "super_admin" || actor.is_active !== true) {
+      return res.status(403).json({ error: "Apenas um Super Admin ativo pode gerir sessões globais." });
+    }
+
+    if (action === "reconnect") {
+      const snapshot = await sessionManager.connect(companyId);
+      return res.status(202).json(snapshot);
+    }
+    if (action === "reset") {
+      await sessionManager.disconnect(companyId, true);
+      return res.status(200).json({ empresaId: companyId, status: "desconectado" });
+    }
+    return res.status(400).json({ error: "Ação administrativa inválida." });
+  } catch (error) {
+    logger.error({ error: errorDetails(error), companyId, action, userId: req.authUserId }, "Falha no controlo administrativo WhatsApp");
+    return res.status(400).json({ error: error instanceof Error ? error.message : "Não foi possível executar o comando WhatsApp." });
+  }
+});
+
 router.get("/whatsapp/:companyId/status", async (req: AuthenticatedRequest, res) => {
   const companyId = String(req.params.companyId);
   try {
