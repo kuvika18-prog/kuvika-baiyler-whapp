@@ -7,8 +7,9 @@ export const binarySignatureSignal: Signal = {
   async run(ctx): Promise<SignalResult> {
     const raw = ctx.buffer.toString("latin1");
     const match = BYTE_RANGE.exec(raw);
+    ctx.assinaturaIntegra = false;
+
     if (!match) {
-      ctx.assinaturaIntegra = false;
       if (raw.includes("/ByteRange")) {
         return {
           id: this.id, passou: false, peso: 1, scoreRisco: 1, veto: true,
@@ -17,8 +18,8 @@ export const binarySignatureSignal: Signal = {
         };
       }
       return {
-        id: this.id, passou: true, peso: 0.9, scoreRisco: 0,
-        evidencia: "O PDF não declara /ByteRange; não foi possível validar uma assinatura digital embutida.",
+        id: this.id, passou: false, peso: 0, scoreRisco: 0,
+        evidencia: "O PDF não declara assinatura digital /ByteRange; a assinatura criptográfica bancária não pode ser confirmada.",
         categoria: "assinatura",
       };
     }
@@ -34,7 +35,6 @@ export const binarySignatureSignal: Signal = {
       d <= ctx.buffer.length && c + d <= ctx.buffer.length;
 
     if (!validBounds || a !== 0 || c + d !== ctx.buffer.length) {
-      ctx.assinaturaIntegra = false;
       return {
         id: this.id, passou: false, peso: 1, scoreRisco: 1, veto: true,
         evidencia: "Modificação binária detetada após assinatura digital do banco",
@@ -42,10 +42,11 @@ export const binarySignatureSignal: Signal = {
       };
     }
 
-    ctx.assinaturaIntegra = true;
+    // A valid ByteRange does not validate the CMS signature or its issuer.
+    // Keep the result non-passing until a cryptographic verifier checks both.
     return {
-      id: this.id, passou: true, peso: 0.9, scoreRisco: 0,
-      evidencia: "ByteRange começa em zero e termina exactamente no fim do ficheiro; cobertura binária consistente.",
+      id: this.id, passou: false, peso: 0, scoreRisco: 0,
+      evidencia: "ByteRange estruturalmente íntegro; CMS e cadeia de confiança bancária ainda não foram verificados criptograficamente.",
       categoria: "assinatura",
     };
   },
