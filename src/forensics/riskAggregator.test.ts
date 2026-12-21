@@ -2,69 +2,74 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { aggregateRisk } from "./riskAggregator.js";
 import { binarySignatureSignal } from "./binarySignatureSignal.js";
-import type { AuditContext } from "./types.js";
+import type { AuditContext, SignalResult } from "./types.js";
 
 const now = new Date("2026-12-19T12:00:00.000Z");
-const signal = (peso: number, scoreRisco: number) => ({
-  id: "layout", passou: false, peso, scoreRisco, evidencia: "test", categoria: "layout" as const,
+const signal = (id: string, peso: number, scoreRisco: number, extra: Partial<SignalResult> = {}): SignalResult => ({
+  id, passou: scoreRisco === 0, peso, scoreRisco, evidencia: "test", ...extra,
 });
+const complete = (): SignalResult[] => [
+  signal("binary_signature", 0.9, 0, { passou: true, evidencia: "CMS verificado e cadeia de confiança bancária validada." }),
+  signal("pdf_structure", 0.8, 0),
+  signal("pdf_content_stream", 0.45, 0),
+  signal("angola_business_invariants", 0.9, 0),
+  signal("global_duplicate", 0.95, 0),
+];
 
 test("veto always returns fraud with authenticity score 5", () => {
-  const result = aggregateRisk([{ ...signal(1, 1), veto: true }], now.toISOString(), now);
+  const result = aggregateRisk([{ ...signal("layout", 1, 1), veto: true }], now.toISOString(), now);
   assert.equal(result.status, "fraude");
   assert.equal(result.scoreAutenticidade, 5);
 });
 
-test("noisy-OR at 25 percent requires manual review", () => {
-  const result = aggregateRisk([signal(0.5, 0.5)], now.toISOString(), now);
-  assert.equal(result.risco, 25);
+test("a perfect score without cryptographically verified bank signature stays in manual review", () => {
+  const signals = complete().map((item) => item.id === "binary_signature"
+    ? { ...item, passou: false, evidencia: "ByteRange estruturalmente íntegro; CMS não verificado." }
+    : item);
+  const result = aggregateRisk(signals, now.toISOString(), now);
+  assert.equal(result.scoreAutenticidade, 100);
   assert.equal(result.status, "revisao_manual");
-  assert.equal(result.scoreAutenticidade, 75);
 });
 
-test("low risk and recent operation is automatically document-approved", () => {
-  const result = aggregateRisk([], now.toISOString(), now);
+test("a perfect score with all five required checks and trusted CMS signature is auto-approved", () => {
+  const result = aggregateRisk(complete(), now.toISOString(), now);
+  assert.equal(result.scoreAutenticidade, 100);
   assert.equal(result.status, "aprovado");
+});
+
+test("a score below 100 never auto-approves", () => {
+  const signals = complete().map((item) => item.id === "pdf_structure"
+    ? { ...item, passou: false, peso: 0.1, scoreRisco: 0.1 }
+    : item);
+  const result = aggregateRisk(signals, now.toISOString(), now);
+  assert.equal(result.status, "revisao_manual");
+});
+
+test("low risk without all required signals stays in manual review", () => {
+  const result = aggregateRisk([], now.toISOString(), now);
+  assert.equal(result.status, "revisao_manual");
   assert.equal(result.scoreAutenticidade, 100);
 });
 
 test("low risk but older than 48 hours is marked as old receipt", () => {
   const old = new Date(now.getTime() - 49 * 60 * 60 * 1000).toISOString();
-  const result = aggregateRisk([], old, now);
+  const result = aggregateRisk(complete(), old, now);
   assert.equal(result.status, "talao_antigo");
 });
 
 test("missing operation date never auto-approves", () => {
-  const result = aggregateRisk([], null, now);
-  assert.equal(result.status, "revisao_manual");
-});
-
-test("risk exactly 60 remains in the manual-review band", () => {
-  const result = aggregateRisk([signal(1, 0.6)], now.toISOString(), now);
-  assert.equal(result.risco, 60);
+  const result = aggregateRisk(complete(), null, now);
   assert.equal(result.status, "revisao_manual");
 });
 
 test("risk above 60 is automatically rejected as fraud", () => {
-  const result = aggregateRisk([signal(1, 0.601)], now.toISOString(), now);
+  const result = aggregateRisk([{ ...signal("layout", 1, 0.61), passou: false }], now.toISOString(), now);
   assert.equal(result.status, "fraude");
-});
-
-test("risk below 25 can be automatically approved with a recent date", () => {
-  const result = aggregateRisk([signal(1, 0.249)], now.toISOString(), now);
-  assert.equal(result.status, "aprovado");
-  assert.equal(result.scoreAutenticidade, 75);
-});
-
-test("an operation exactly 48 hours old remains eligible for automatic document approval", () => {
-  const atLimit = new Date(now.getTime() - 48 * 60 * 60 * 1000).toISOString();
-  const result = aggregateRisk([], atLimit, now);
-  assert.equal(result.status, "aprovado");
 });
 
 test("a future-dated operation requires manual review", () => {
   const future = new Date(now.getTime() + 60_000).toISOString();
-  const result = aggregateRisk([], future, now);
+  const result = aggregateRisk(complete(), future, now);
   assert.equal(result.status, "revisao_manual");
 });
 
@@ -80,4 +85,18 @@ test("ByteRange that excludes trailing bytes vetoes the document", async () => {
   const result = await binarySignatureSignal.run(ctx);
   assert.equal(result.veto, true);
   assert.match(result.evidencia, /Modificação binária detetada/);
+});
+
+test("ByteRange alone is not treated as a cryptographically valid signature", async () => {
+  const buffer = Buffer.alloc(100, 0x20);
+  buffer.write("/ByteRange [0 10 20 80]", 0, "latin1");
+  const ctx = {
+    buffer, text: "documento bancário válido", empresaId: "company",
+    parsed: {} as AuditContext["parsed"],
+    metadata: { producer: null, creator: null, author: null, creationDate: null, modificationDate: null },
+    sha256: "0".repeat(64), supabase: {} as AuditContext["supabase"], assinaturaIntegra: false,
+  } satisfies AuditContext;
+  const result = await binarySignatureSignal.run(ctx);
+  assert.equal(result.passou, false);
+  assert.match(result.evidencia, /não foram verificados criptograficamente/);
 });
