@@ -104,7 +104,7 @@ class SessionManager {
   }
 
   private async persistRestoreFailure(empresaId: string, reason: string): Promise<void> {
-    const safeReason = reason.replace(/[\\r\\n]+/g, " ").slice(0, 400);
+    const safeReason = reason.replaceAll("\\r", " ").replaceAll("\\n", " ").slice(0, 400);
     const { error } = await supabase.from("whatsapp_connections").upsert({
       company_id: empresaId,
       status: "erro",
