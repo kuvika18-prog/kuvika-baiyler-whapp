@@ -16,7 +16,7 @@ test("parses Multicaixa Express phone beneficiary without IBAN", () => {
   assert.equal(parsed.paymentMethod, "multicaixa_express");
   assert.equal(parsed.bankCode, "MCX");
   assert.equal(parsed.bankName, "Multicaixa Express (Telemóvel)");
-  assert.equal(parsed.originatorName, "CLIENTE DE TESTE");
+  assert.equal(parsed.originatorName, null);
   assert.equal(parsed.beneficiaryName, "LOJA EXEMPLO");
   assert.equal(parsed.destinationPhone, "923456789");
   assert.equal(parsed.destinationIban, null);
@@ -158,4 +158,26 @@ test("parses common BAI/BFA transaction date label variants", () => {
     ].join("\\n"));
     assert.equal(parsed.transactionAt, "2026-12-19T13:30:00.000Z", label);
   }
+});
+
+
+test("separates PDF beneficiary, PDF payer and WhatsApp sender semantics", () => {
+  const b2b = parseAngolaBankReceipt([
+    "BFA - TRANSFERÊNCIA",
+    "Ordenante: EMPRESA ALFA LDA",
+    "Destinatário: EMPRESA BETA LDA",
+    "Montante: 125.000,00 Kz",
+    "Referência: BFA1234567",
+  ].join("\n"));
+  assert.equal(b2b.receiptPayerName, "EMPRESA ALFA LDA");
+  assert.equal(b2b.originatorName, "EMPRESA ALFA LDA");
+  assert.equal(b2b.beneficiaryName, "EMPRESA BETA LDA");
+
+  const mcx = parseAngolaBankReceipt([
+    "MULTICAIXA EXPRESS",
+    "Destinatário: HIGINO ANTONIO MATEUS",
+    "Montante: 5.000,00 Kz",
+  ].join("\n"));
+  assert.equal(mcx.beneficiaryName, "HIGINO ANTONIO MATEUS");
+  assert.equal(mcx.receiptPayerName, null);
 });
