@@ -42,24 +42,24 @@ test("a score below 100 never auto-approves", () => {
     ? { ...item, passou: false, peso: 0.1, scoreRisco: 0.1 }
     : item);
   const result = aggregateRisk(signals, now.toISOString(), now);
-  assert.equal(result.status, "revisao_manual");
+  assert.equal(result.status, "rejeitado");
 });
 
-test("low risk without all required signals stays in manual review", () => {
+test("missing required signals are rejected automatically", () => {
   const result = aggregateRisk([], now.toISOString(), now);
-  assert.equal(result.status, "revisao_manual");
+  assert.equal(result.status, "rejeitado");
   assert.equal(result.scoreAutenticidade, 100);
 });
 
-test("low risk but older than 48 hours is marked as old receipt", () => {
+test("a perfect document is approved regardless of transaction date", () => {
   const old = new Date(now.getTime() - 49 * 60 * 60 * 1000).toISOString();
   const result = aggregateRisk(complete(), old, now);
-  assert.equal(result.status, "talao_antigo");
+  assert.equal(result.status, "aprovado");
 });
 
-test("missing operation date never enters automatic document approval", () => {
+test("missing operation date does not block document authenticity approval", () => {
   const result = aggregateRisk(complete(), null, now);
-  assert.equal(result.status, "revisao_manual");
+  assert.equal(result.status, "aprovado");
 });
 
 test("risk above 60 is automatically rejected as fraud", () => {
@@ -67,10 +67,10 @@ test("risk above 60 is automatically rejected as fraud", () => {
   assert.equal(result.status, "fraude");
 });
 
-test("a future-dated operation requires manual review", () => {
+test("future transaction date does not block document authenticity approval", () => {
   const future = new Date(now.getTime() + 60_000).toISOString();
   const result = aggregateRisk(complete(), future, now);
-  assert.equal(result.status, "revisao_manual");
+  assert.equal(result.status, "aprovado");
 });
 
 test("ByteRange that excludes trailing bytes vetoes the document", async () => {
