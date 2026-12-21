@@ -5,7 +5,7 @@ import { filterBankPdf } from "../filters/documentFilter.js";
 import { parseAngolaBankReceipt } from "../parsers/angolaBankParser.js";
 import { auditReceipt } from "../parsers/fraudDetector.js";
 import { persistReceipt } from "../services/supabaseService.js";
-import { sendReceiptReply } from "../whatsapp/replyService.js";
+import { sendHumanizedWhatsAppMessage, sendReceiptReply } from "../whatsapp/replyService.js";
 import type { ReceiptContext } from "../types/receipt.js";
 
 const BUCKET = "kuvika-receipts";
@@ -82,6 +82,17 @@ async function processJob(job: ReceiptJob): Promise<void> {
       empresaId: context.empresaId, messageId: context.messageId,
       reason: filtered.reason, keywordCount: filtered.keywordCount,
     });
+    const socket = activeSockets.get(context.empresaId);
+    if (socket) {
+      await new Promise((resolve) => setTimeout(resolve, 12_000));
+      await sendHumanizedWhatsAppMessage(socket, context.remoteJid, [
+        "⚠️ *Não foi possível validar o comprovativo enviado.*",
+        "",
+        "Olá! O ficheiro enviado não pôde ser aceite pelo nosso sistema de validação documental.",
+        "",
+        "Por favor, envie o *comprovativo original em PDF* exportado diretamente da aplicação *Multicaixa Express* ou do seu *Internet Banking* (sem edições ou capturas de ecrã).",
+      ].join("\\n"));
+    }
     return;
   }
 
