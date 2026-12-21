@@ -23,9 +23,11 @@ export async function sendReceiptReply(socket: WASocket, context: ReceiptContext
 
   let message: string;
   if (audit.status === "aprovado") {
-    message = `✅ *Pagamento confirmado!*
+    message = `✅ *Comprovativo PDF aprovado — documento autêntico!*
 
-Olá, *${cliente}*! O movimento de *${valor}* (Ref: \`${referencia}\`) foi confirmado pela validação bancária. Obrigado!`;
+Olá, *${cliente}*! O PDF do comprovativo de *${valor}* (Ref: \`${referencia}\`) passou em todas as verificações forenses e obteve *100/100*. O documento foi considerado íntegro e válido.
+
+Esta aprovação confirma a autenticidade documental; não confirma, por si só, a entrada dos fundos na conta. A conciliação bancária será realizada posteriormente. Obrigado!`;
   } else if (audit.status === "verificacao_bancaria") {
     message = `🟡 *Comprovativo recebido — confirmação bancária pendente*
 
