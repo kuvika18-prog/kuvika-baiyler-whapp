@@ -99,6 +99,16 @@ async function processJob(job: ReceiptJob): Promise<void> {
   }
   // Let delivery errors bubble to the durable queue so the job is retried.
   await sendReceiptReply(socket, context, audit);
+  const { error: replyStatusError } = await supabase.from("receipts").update({
+    whatsapp_reply_status: "sent",
+    whatsapp_reply_error: null,
+    whatsapp_replied_at: new Date().toISOString(),
+  }).eq("id", receiptId).eq("company_id", context.empresaId);
+  if (replyStatusError) {
+    console.error("[KUVIKA-WHATSAPP] Resposta enviada, mas não foi possível registar o estado de entrega", {
+      empresaId: context.empresaId, receiptId, error: replyStatusError,
+    });
+  }
 }
 
 async function claimAndProcessOne(): Promise<boolean> {
