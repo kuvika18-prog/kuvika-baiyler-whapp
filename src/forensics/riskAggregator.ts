@@ -24,10 +24,6 @@ function hasStructurallyValidByteRange(signals: SignalResult[]): boolean {
 }
 
 export function aggregateRisk(signals: SignalResult[], _transactionAt: string | null, _now = new Date()): AggregatedRisk {
-  if (signals.some((signal) => signal.veto === true)) {
-    return { status: "fraude", scoreAutenticidade: 5, risco: 95, signals };
-  }
-
   // Exactly 48 hours is eligible; future timestamps and older receipts are rejected immediately.
   if (_transactionAt) {
     const transactionTime = new Date(_transactionAt).getTime();
@@ -35,6 +31,10 @@ export function aggregateRisk(signals: SignalResult[], _transactionAt: string | 
     if (!Number.isFinite(transactionTime) || transactionTime > nowTime || nowTime - transactionTime > 48 * 60 * 60 * 1000) {
       return { status: "rejeitado", scoreAutenticidade: 0, risco: 100, signals, decisionReason: "Comprovativo emitido há mais de 48 horas" };
     }
+  }
+
+  if (signals.some((signal) => signal.veto === true)) {
+    return { status: "fraude", scoreAutenticidade: 5, risco: 95, signals };
   }
 
   const hasIntactSignature = hasStructurallyValidByteRange(signals);
