@@ -6,6 +6,7 @@ export interface AggregatedRisk {
   scoreAutenticidade: number;
   risco: number;
   signals: SignalResult[];
+  decisionReason?: string;
 }
 
 const REQUIRED_SIGNALS = [
@@ -25,6 +26,15 @@ function hasStructurallyValidByteRange(signals: SignalResult[]): boolean {
 export function aggregateRisk(signals: SignalResult[], _transactionAt: string | null, _now = new Date()): AggregatedRisk {
   if (signals.some((signal) => signal.veto === true)) {
     return { status: "fraude", scoreAutenticidade: 5, risco: 95, signals };
+  }
+
+  // Exactly 48 hours is eligible; future timestamps and older receipts are rejected immediately.
+  if (_transactionAt) {
+    const transactionTime = new Date(_transactionAt).getTime();
+    const nowTime = _now.getTime();
+    if (!Number.isFinite(transactionTime) || transactionTime > nowTime || nowTime - transactionTime > 48 * 60 * 60 * 1000) {
+      return { status: "rejeitado", scoreAutenticidade: 0, risco: 100, signals, decisionReason: "Comprovativo emitido há mais de 48 horas" };
+    }
   }
 
   const hasIntactSignature = hasStructurallyValidByteRange(signals);
@@ -50,8 +60,6 @@ export function aggregateRisk(signals: SignalResult[], _transactionAt: string | 
     return { status: "rejeitado", scoreAutenticidade, risco, signals };
   }
 
-  // Date and CSV reconciliation are downstream accounting data, not document-authenticity gates.
-  // Score 100/100 + all required forensic checks + intact ByteRange approves the
-  // document's authenticity. This status does not assert that funds were received.
+  // CSV/bank reconciliation remains separate from this document decision.
   return { status: "aprovado", scoreAutenticidade, risco, signals };
 }
