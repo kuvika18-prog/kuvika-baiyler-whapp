@@ -30,7 +30,7 @@ export interface PdfMetadata {
   modificationDate: Date | null;
 }
 
-export type AuditStatus = "aprovado" | "verificacao_bancaria" | "fraude" | "revisao_manual" | "talao_antigo";
+export type AuditStatus = "aprovado" | "verificacao_bancaria" | "fraude" | "rejeitado" | "revisao_manual" | "talao_antigo";
 
 export interface AuditSignal {
   id: string;
