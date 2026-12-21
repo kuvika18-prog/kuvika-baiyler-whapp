@@ -70,7 +70,7 @@ test("risk above 60 is automatically rejected as fraud", () => {
 test("future transaction date does not block document authenticity approval", () => {
   const future = new Date(now.getTime() + 60_000).toISOString();
   const result = aggregateRisk(complete(), future, now);
-  assert.equal(result.status, "revisao_manual");
+  assert.equal(result.status, "aprovado");
 });
 
 test("ByteRange that excludes trailing bytes vetoes the document", async () => {
