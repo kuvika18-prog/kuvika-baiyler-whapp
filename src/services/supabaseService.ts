@@ -58,7 +58,9 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
       keyword_count: keywordCount,
       extracted_reference: audit.parsed.reference,
       destination_phone: audit.parsed.destinationPhone,
-      beneficiary_name: audit.parsed.beneficiaryName,\n      receipt_payer_name: audit.parsed.receiptPayerName,\n      whatsapp_sender_name: context.pushName,
+      beneficiary_name: audit.parsed.beneficiaryName,
+      receipt_payer_name: audit.parsed.receiptPayerName,
+      whatsapp_sender_name: context.pushName,
       automatic_decision: {
         status: audit.status,
         risk: audit.certificate.score === null ? null : 100 - audit.certificate.score,
