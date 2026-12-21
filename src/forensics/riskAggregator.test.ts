@@ -9,7 +9,7 @@ const signal = (id: string, peso: number, scoreRisco: number, extra: Partial<Sig
   id, passou: scoreRisco === 0, peso, scoreRisco, evidencia: "test", ...extra,
 });
 const complete = (): SignalResult[] => [
-  signal("binary_signature", 0.9, 0, { passou: true, evidencia: "CMS verificado e cadeia de confiança bancária validada." }),
+  signal("binary_signature", 0, 0, { passou: true, evidencia: "ByteRange estruturalmente íntegro; CMS e cadeia de confiança bancária ainda não foram verificados criptograficamente." }),
   signal("pdf_structure", 0.8, 0),
   signal("pdf_content_stream", 0.45, 0),
   signal("angola_business_invariants", 0.9, 0),
@@ -22,17 +22,17 @@ test("veto always returns fraud with authenticity score 5", () => {
   assert.equal(result.scoreAutenticidade, 5);
 });
 
-test("a perfect score without cryptographically verified bank signature stays in manual review", () => {
-  const signals = complete().map((item) => item.id === "binary_signature"
-    ? { ...item, passou: false, evidencia: "ByteRange estruturalmente íntegro; CMS não verificado." }
-    : item);
-  const result = aggregateRisk(signals, now.toISOString(), now);
+test("a perfect structural score without bank confirmation enters verification, not manual review", () => {
+  const result = aggregateRisk(complete(), now.toISOString(), now);
   assert.equal(result.scoreAutenticidade, 100);
-  assert.equal(result.status, "revisao_manual");
+  assert.equal(result.status, "verificacao_bancaria");
 });
 
-test("a perfect score with all five required checks and trusted CMS signature is auto-approved", () => {
-  const result = aggregateRisk(complete(), now.toISOString(), now);
+test("a perfect score with trusted CMS signature is approved", () => {
+  const signals = complete().map((item) => item.id === "binary_signature"
+    ? { ...item, evidencia: "CMS verificado e cadeia de confiança bancária validada." }
+    : item);
+  const result = aggregateRisk(signals, now.toISOString(), now);
   assert.equal(result.scoreAutenticidade, 100);
   assert.equal(result.status, "aprovado");
 });
@@ -57,7 +57,7 @@ test("low risk but older than 48 hours is marked as old receipt", () => {
   assert.equal(result.status, "talao_antigo");
 });
 
-test("missing operation date never auto-approves", () => {
+test("missing operation date never enters automatic bank verification", () => {
   const result = aggregateRisk(complete(), null, now);
   assert.equal(result.status, "revisao_manual");
 });
@@ -87,7 +87,7 @@ test("ByteRange that excludes trailing bytes vetoes the document", async () => {
   assert.match(result.evidencia, /Modificação binária detetada/);
 });
 
-test("ByteRange alone is not treated as a cryptographically valid signature", async () => {
+test("ByteRange alone passes structural inspection but not bank authentication", async () => {
   const buffer = Buffer.alloc(100, 0x20);
   buffer.write("/ByteRange [0 10 20 80]", 0, "latin1");
   const ctx = {
@@ -97,6 +97,6 @@ test("ByteRange alone is not treated as a cryptographically valid signature", as
     sha256: "0".repeat(64), supabase: {} as AuditContext["supabase"], assinaturaIntegra: false,
   } satisfies AuditContext;
   const result = await binarySignatureSignal.run(ctx);
-  assert.equal(result.passou, false);
-  assert.match(result.evidencia, /não foram verificados criptograficamente/);
+  assert.equal(result.passou, true);
+  assert.match(result.evidencia, /CMS e cadeia de confiança bancária ainda não foram verificados/);
 });
