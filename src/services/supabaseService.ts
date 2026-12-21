@@ -23,7 +23,7 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
 
   const isForBankVerification = audit.status === "verificacao_bancaria";
   const dbStatus = audit.status === "aprovado" ? "confirmado"
-    : audit.status === "fraude" ? "fraude"
+    : audit.status === "fraude" ? "fraude" : audit.status === "rejeitado" ? "rejeitado"
       : isForBankVerification ? "em_analise" : "suspeito";
   const { data, error } = await supabase.from("receipts").insert({
     company_id: context.empresaId,
@@ -98,6 +98,7 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
 
   const eventType = audit.status === "aprovado" ? "receipt_approved"
     : audit.status === "fraude" ? "receipt_fraud_detected"
+      : audit.status === "rejeitado" ? "receipt_rejected"
       : isForBankVerification ? "receipt_verification_pending"
         : audit.status === "revisao_manual" || audit.status === "talao_antigo"
           ? "receipt_review_required" : "receipt_received";
@@ -111,10 +112,10 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
       : isForBankVerification
         ? "Verificações forenses estruturais concluídas com 100/100. A confirmação bancária do movimento ainda está pendente; nenhum pagamento foi marcado como confirmado."
         : audit.status === "fraude"
-          ? "Comprovativo retido pelas verificações automáticas de segurança."
-          : audit.status === "talao_antigo"
-            ? "Documento íntegro, mas com mais de 48 horas; requer revisão."
-            : "Comprovativo recebido e encaminhado para revisão manual.",
+          ? "Comprovativo bloqueado por veto de segurança."
+          : audit.status === "rejeitado"
+            ? `Comprovativo rejeitado automaticamente: score forense ${audit.score}/100, abaixo do mínimo de 100/100.`
+            : "Comprovativo recebido e encaminhado para revisão técnica." ,
     metadata: { receipt_id: data.id, score: audit.score, status: audit.status },
   });
   if (activityError) {
