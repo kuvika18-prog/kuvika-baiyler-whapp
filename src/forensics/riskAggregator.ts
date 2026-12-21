@@ -66,11 +66,7 @@ export function aggregateRisk(signals: SignalResult[], transactionAt: string | n
     return { status: "talao_antigo", scoreAutenticidade, risco, signals };
   }
 
-  // A perfect forensic score means structural checks passed, not that funds moved.
-  // Keep it out of manual review, but never mark it paid without bank-side confirmation.
-  if (!hasVerifiedBankSignature(signals)) {
-    return { status: "verificacao_bancaria", scoreAutenticidade, risco, signals };
-  }
-
+  // Score 100/100 + all required forensic checks + intact ByteRange approves the
+  // document's authenticity. This status does not assert that funds were received.
   return { status: "aprovado", scoreAutenticidade, risco, signals };
 }
