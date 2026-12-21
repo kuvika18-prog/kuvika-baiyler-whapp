@@ -14,7 +14,8 @@ export interface ParsedAngolaReceipt {
   reference: string | null;
   destinationIban: string | null;
   destinationPhone: string | null;
-  beneficiaryName: string | null;\n  receiptPayerName: string | null;
+  beneficiaryName: string | null;
+  receiptPayerName: string | null;
   originatorName: string | null;
   originatorPhone: string | null;
   transactionAt: string | null;
