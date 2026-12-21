@@ -91,7 +91,7 @@ async function processJob(job: ReceiptJob): Promise<void> {
         "Olá! O ficheiro enviado não pôde ser aceite pelo nosso sistema de validação documental.",
         "",
         "Por favor, envie o *comprovativo original em PDF* exportado diretamente da aplicação *Multicaixa Express* ou do seu *Internet Banking* (sem edições ou capturas de ecrã).",
-      ].join("\\n"));
+      ].join("\n"));
     }
     return;
   }
