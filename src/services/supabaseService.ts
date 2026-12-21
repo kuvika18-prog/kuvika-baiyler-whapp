@@ -23,7 +23,7 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
 
   // Persist the automatic forensic decision using the status vocabulary
   // consumed by the dashboard. "em_analise" is reserved for pending review.
-  const dbStatus = audit.status === "aprovado" ? "aprovado"
+  const dbStatus = audit.status === "aprovado" ? "confirmado"
     : audit.status === "fraude" ? "fraude" : "suspeito";
   const { data, error } = await supabase.from("receipts").insert({
     company_id: context.empresaId,
@@ -39,7 +39,7 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     transaction_at: audit.parsed.transactionAt,
     received_at: context.receivedAt,
     status: dbStatus,
-    reconciliation_status: "por_conciliar",
+    reconciliation_status: audit.status === "aprovado" ? "awaiting_statement" : "por_conciliar",
     file_path: path,
     file_name: context.fileName.slice(0, 255),
     mime_type: "application/pdf",
@@ -49,6 +49,7 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     sinais_auditoria: audit.certificate.signals,
     template_banco: audit.parsed.bankCode,
     feedback_humano: null,
+    auto_approved: audit.status === "aprovado",
     metadata_analysis: {
       producer: audit.metadata.producer,
       creator: audit.metadata.creator,
@@ -91,7 +92,8 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     throw new Error(`Falha ao registar comprovativo no Supabase: ${error.message}`);
   }
 
-  const eventType = audit.status === "fraude" ? "receipt_fraud_detected"
+  const eventType = audit.status === "aprovado" ? "receipt_approved"
+    : audit.status === "fraude" ? "receipt_fraud_detected"
     : audit.status === "revisao_manual" || audit.status === "talao_antigo"
       ? "receipt_review_required" : "receipt_received";
   const { error: activityError } = await supabase.from("audit_logs").insert({
