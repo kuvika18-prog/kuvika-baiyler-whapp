@@ -22,10 +22,10 @@ test("veto always returns fraud with authenticity score 5", () => {
   assert.equal(result.scoreAutenticidade, 5);
 });
 
-test("a perfect structural score without bank confirmation enters verification, not manual review", () => {
+test("a perfect structural score without CMS is automatically approved as an authentic document", () => {
   const result = aggregateRisk(complete(), now.toISOString(), now);
   assert.equal(result.scoreAutenticidade, 100);
-  assert.equal(result.status, "verificacao_bancaria");
+  assert.equal(result.status, "aprovado");
 });
 
 test("a perfect score with trusted CMS signature is approved", () => {
@@ -57,7 +57,7 @@ test("low risk but older than 48 hours is marked as old receipt", () => {
   assert.equal(result.status, "talao_antigo");
 });
 
-test("missing operation date never enters automatic bank verification", () => {
+test("missing operation date never enters automatic document approval", () => {
   const result = aggregateRisk(complete(), null, now);
   assert.equal(result.status, "revisao_manual");
 });
