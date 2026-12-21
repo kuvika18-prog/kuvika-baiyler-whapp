@@ -30,7 +30,7 @@ test("a perfect structural score without bank confirmation enters verification, 
 
 test("a perfect score with trusted CMS signature is approved", () => {
   const signals = complete().map((item) => item.id === "binary_signature"
-    ? { ...item, evidencia: "CMS verificado e cadeia de confiança bancária validada." }
+    ? { ...item, evidencia: "ByteRange estruturalmente íntegro; CMS verificado e cadeia de confiança bancária validada." }
     : item);
   const result = aggregateRisk(signals, now.toISOString(), now);
   assert.equal(result.scoreAutenticidade, 100);
