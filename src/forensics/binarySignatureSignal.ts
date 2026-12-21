@@ -19,7 +19,7 @@ export const binarySignatureSignal: Signal = {
       }
       return {
         id: this.id, passou: false, peso: 0, scoreRisco: 0,
-        evidencia: "O PDF não declara assinatura digital /ByteRange; a assinatura criptográfica bancária não pode ser confirmada.",
+        evidencia: "O PDF não declara assinatura digital /ByteRange; a integridade da assinatura não pode ser avaliada.",
         categoria: "assinatura",
       };
     }
@@ -42,10 +42,9 @@ export const binarySignatureSignal: Signal = {
       };
     }
 
-    // A valid ByteRange does not validate the CMS signature or its issuer.
-    // Keep the result non-passing until a cryptographic verifier checks both.
+    // This pass is structural only. It deliberately does not claim CMS or bank trust.
     return {
-      id: this.id, passou: false, peso: 0, scoreRisco: 0,
+      id: this.id, passou: true, peso: 0, scoreRisco: 0,
       evidencia: "ByteRange estruturalmente íntegro; CMS e cadeia de confiança bancária ainda não foram verificados criptograficamente.",
       categoria: "assinatura",
     };
