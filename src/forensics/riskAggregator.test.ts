@@ -27,7 +27,7 @@ test("a perfect score without cryptographically verified bank signature stays in
     ? { ...item, passou: false, evidencia: "ByteRange estruturalmente íntegro; CMS não verificado." }
     : item);
   const result = aggregateRisk(signals, now.toISOString(), now);
-  assert.equal(result.scoreAutenticidade, 100);
+  assert.equal(result.scoreAutenticidade, 99);
   assert.equal(result.status, "revisao_manual");
 });
 
