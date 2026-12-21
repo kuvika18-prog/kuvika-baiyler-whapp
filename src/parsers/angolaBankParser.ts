@@ -105,12 +105,23 @@ export function parseAngolaBankReceipt(text: string): ParsedAngolaReceipt {
     /\b(?:TRX|TXN)[- ]?([A-Z0-9-]{6,32})\b/i,
   ]);
 
-  const originatorName = firstMatch(source, [
-    /(?:Nome\s+do\s+Ordenante|Ordenante|Titular|De)\s*[:\-]\s*([^\r\n]{3,80})/i,
+  // Extract only values explicitly associated with bank-document labels.
+  const extractLabelledName = (labels: string[]): string | null => {
+    for (const line of source.split(/\\r?\\n/)) {
+      const label = labels.join("|");
+      const match = line.match(new RegExp("^\\\\s*(?:" + label + ")\\\\s*[:\\\\-]\\\\s*(.{2,100}?)\\\\s*$", "i"));
+      const value = match?.[1]?.trim().replace(/\\\\s{2,}/g, " ");
+      if (value && !/^(?:NIF|IBAN|AO\\\\d|9\\\\d{8}|Kz|AKZ|AOA)\\\\b/i.test(value)) return value;
+    }
+    return null;
+  };
+  const beneficiaryName = extractLabelledName([
+    "Nome\\\\s+do\\\\s+Benefici[aá]rio", "Destinat[aá]rio", "Benefici[aá]rio", "Titular", "Para",
   ]);
-  const beneficiaryName = firstMatch(source, [
-    /(?:Nome\s+do\s+Benefici[aá]rio|Benefici[aá]rio|Destinat[aá]rio)\s*[:\-]\s*([^\r\n]{3,80})/i,
+  const receiptPayerName = isMulticaixaExpress ? null : extractLabelledName([
+    "Nome\\\\s+do\\\\s+Ordenante", "Ordenante", "Pagador", "Cliente", "Remetente", "De",
   ]);
+  const originatorName = receiptPayerName;
 
   const destinationPhoneRaw = firstMatch(source, [
     /(?:N[ºo.]?\s*de\s*)?Telem[oó]vel\s+Destinat[aá]rio\s*[:\-]?\s*(\+?9[\d\s().-]{8,11})/i,
