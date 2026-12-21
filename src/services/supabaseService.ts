@@ -28,7 +28,7 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
   const { data, error } = await supabase.from("receipts").insert({
     company_id: context.empresaId,
     source: "whatsapp",
-    customer_name: audit.parsed.originatorName ?? context.pushName,
+    customer_name: audit.parsed.receiptPayerName ?? (context.pushName ? `${context.pushName} (via WhatsApp)` : null),
     customer_phone: context.remoteJid,
     bank_code: audit.parsed.bankCode,
     payment_method: audit.parsed.paymentMethod,
@@ -58,7 +58,7 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
       keyword_count: keywordCount,
       extracted_reference: audit.parsed.reference,
       destination_phone: audit.parsed.destinationPhone,
-      beneficiary_name: audit.parsed.beneficiaryName,
+      beneficiary_name: audit.parsed.beneficiaryName,\n      receipt_payer_name: audit.parsed.receiptPayerName,\n      whatsapp_sender_name: context.pushName,
       automatic_decision: {
         status: audit.status,
         risk: audit.certificate.score === null ? null : 100 - audit.certificate.score,
