@@ -23,11 +23,15 @@ export async function sendReceiptReply(socket: WASocket, context: ReceiptContext
 
   let message: string;
   if (audit.status === "aprovado") {
-    message = `✅ *Comprovativo Validado Automaticamente!*
+    message = `✅ *Pagamento confirmado!*
 
-Olá, *${cliente}*! Recebemos e validámos o seu comprovativo via *${audit.parsed.bankName}* no valor de *${valor}* (Ref: \`${referencia}\`).
+Olá, *${cliente}*! O movimento de *${valor}* (Ref: \`${referencia}\`) foi confirmado pela validação bancária. Obrigado!`;
+  } else if (audit.status === "verificacao_bancaria") {
+    message = `🟡 *Comprovativo recebido — confirmação bancária pendente*
 
-O seu comprovativo foi aprovado automaticamente nas verificações de autenticidade da Kuvika. A confirmação da entrada do dinheiro continua dependente da correspondência com o movimento no extrato bancário. Obrigado pela preferência!`;
+Olá, *${cliente}*! Recebemos o comprovativo de *${valor}* (Ref: \`${referencia}\`). As verificações estruturais e de duplicidade obtiveram *100/100*.
+
+Isto confirma a integridade estrutural do documento, mas ainda não confirma a entrada do dinheiro. Estamos a aguardar a validação do movimento no extrato bancário. Não é necessário reenviar o comprovativo.`;
   } else if (audit.status === "fraude") {
     message = `⚠️ *Comprovativo Não Validado*
 
@@ -39,11 +43,10 @@ Por favor, envie o *comprovativo oficial em PDF* gerado directamente pela aplica
   } else {
     message = `⏳ *Comprovativo em Análise*
 
-Olá! Recebemos o seu documento no valor de *${valor}*. Como a data da operação é anterior ao período imediato ou requer conferência adicional, a nossa equipa está a validar no extrato bancário e já lhe responde.`;
+Olá! Recebemos o seu documento no valor de *${valor}*. A nossa equipa está a validar os dados e a correspondência com o movimento bancário. Enviaremos uma actualização assim que a análise terminar.`;
   }
 
   try {
-    // Mark the exact incoming WhatsApp message as read, then show composing presence.
     await socket.readMessages([{
       remoteJid: context.remoteJid,
       id: context.messageId,

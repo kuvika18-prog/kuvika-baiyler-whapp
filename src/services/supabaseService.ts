@@ -21,15 +21,14 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     throw new Error(`Falha no upload do comprovativo: ${uploadError.message}`);
   }
 
-  // Persist the automatic forensic decision using the status vocabulary
-  // consumed by the dashboard. "em_analise" is reserved for pending review.
+  const isForBankVerification = audit.status === "verificacao_bancaria";
   const dbStatus = audit.status === "aprovado" ? "confirmado"
-    : audit.status === "fraude" ? "fraude" : "suspeito";
+    : audit.status === "fraude" ? "fraude"
+      : isForBankVerification ? "em_analise" : "suspeito";
   const { data, error } = await supabase.from("receipts").insert({
     company_id: context.empresaId,
     source: "whatsapp",
     customer_name: audit.parsed.originatorName ?? context.pushName,
-    // Keep the WhatsApp sender separate from the payer phone extracted from the PDF.
     customer_phone: context.remoteJid,
     bank_code: audit.parsed.bankCode,
     payment_method: audit.parsed.paymentMethod,
@@ -39,7 +38,7 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     transaction_at: audit.parsed.transactionAt,
     received_at: context.receivedAt,
     status: dbStatus,
-    reconciliation_status: audit.status === "aprovado" ? "awaiting_statement" : "por_conciliar",
+    reconciliation_status: audit.status === "aprovado" || isForBankVerification ? "awaiting_statement" : "por_conciliar",
     file_path: path,
     file_name: context.fileName.slice(0, 255),
     mime_type: "application/pdf",
@@ -65,6 +64,7 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
         risk: audit.certificate.score === null ? null : 100 - audit.certificate.score,
         veto_reason: audit.certificate.signals.find((signal) => signal.veto === true)?.evidencia ?? null,
         decided_at: audit.certificate.checked_at,
+        bank_confirmation_required: isForBankVerification,
       },
     },
     parser_name: "kuvika-angola-bank-parser-v3",
@@ -94,20 +94,23 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
 
   const eventType = audit.status === "aprovado" ? "receipt_approved"
     : audit.status === "fraude" ? "receipt_fraud_detected"
-    : audit.status === "revisao_manual" || audit.status === "talao_antigo"
-      ? "receipt_review_required" : "receipt_received";
+      : isForBankVerification ? "receipt_verification_pending"
+        : audit.status === "revisao_manual" || audit.status === "talao_antigo"
+          ? "receipt_review_required" : "receipt_received";
   const { error: activityError } = await supabase.from("audit_logs").insert({
     company_id: context.empresaId,
     event_type: eventType,
     entity_type: "receipt",
     entity_id: data.id,
     description: audit.status === "aprovado"
-      ? "Comprovativo aprovado automaticamente na análise forense; a entrada do dinheiro continua sujeita à conciliação bancária."
-      : audit.status === "fraude"
-        ? "Comprovativo retido pelas verificações automáticas de segurança."
-        : audit.status === "talao_antigo"
-          ? "Documento íntegro, mas com mais de 48 horas; requer revisão."
-          : "Comprovativo recebido e encaminhado para revisão manual.",
+      ? "Comprovativo confirmado após validação de confiança; conciliação do extrato permanece pendente."
+      : isForBankVerification
+        ? "Verificações forenses estruturais concluídas com 100/100. A confirmação bancária do movimento ainda está pendente; nenhum pagamento foi marcado como confirmado."
+        : audit.status === "fraude"
+          ? "Comprovativo retido pelas verificações automáticas de segurança."
+          : audit.status === "talao_antigo"
+            ? "Documento íntegro, mas com mais de 48 horas; requer revisão."
+            : "Comprovativo recebido e encaminhado para revisão manual.",
     metadata: { receipt_id: data.id, score: audit.score, status: audit.status },
   });
   if (activityError) {
