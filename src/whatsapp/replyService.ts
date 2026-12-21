@@ -35,7 +35,7 @@ Olá, *${cliente}*! Recebemos o comprovativo de *${valor}* (Ref: \`${referencia}
 
 Isto confirma a integridade estrutural do documento, mas ainda não confirma a entrada do dinheiro. Estamos a aguardar a validação do movimento no extrato bancário. Não é necessário reenviar o comprovativo.`;
   } else if (audit.status === "rejeitado") {
-    message = `❌ *Comprovativo rejeitado automaticamente*\n\nOlá, *${cliente}*! O documento de *${valor}* (Ref: \\`${referencia}\\`) obteve *${audit.score}/100* na auditoria forense. Como não atingiu 100/100, não foi aprovado. Envie um novo PDF original, directamente exportado pelo banco.`;
+    message = `❌ *Comprovativo rejeitado automaticamente*\n\nOlá, *${cliente}*! O documento de *${valor}* (Ref: ${referencia}) obteve *${audit.score}/100* na auditoria forense. Como não atingiu 100/100, não foi aprovado. Envie um novo PDF original, directamente exportado pelo banco.`;
   } else if (audit.status === "fraude") {
     message = `⚠️ *Comprovativo Não Validado*
 
