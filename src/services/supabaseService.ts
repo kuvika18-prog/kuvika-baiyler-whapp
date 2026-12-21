@@ -78,7 +78,9 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     destination_iban: audit.parsed.destinationIban,
     destination_phone: audit.parsed.destinationPhone,
     beneficiary_name: audit.parsed.beneficiaryName,
-    originator_name: audit.parsed.originatorName,
+    receipt_payer_name: audit.parsed.receiptPayerName,
+    whatsapp_sender_name: context.pushName,
+    originator_name: audit.parsed.receiptPayerName,
     originator_phone: audit.parsed.originatorPhone,
   }).select("id").single();
 
