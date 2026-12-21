@@ -93,11 +93,29 @@ class SessionManager {
           }
           if (!restored) {
             logger.error({ companyId: row.company_id, err: restoreError, errorMessage: message }, "Falha ao restaurar sessão WhatsApp após aguardar lease");
+            await this.persistRestoreFailure(row.company_id, message);
           }
         } else {
           logger.error({ companyId: row.company_id, err: restoreError, errorMessage: message }, "Falha ao restaurar sessão WhatsApp");
+          await this.persistRestoreFailure(row.company_id, message);
         }
       }
+    }
+  }
+
+  private async persistRestoreFailure(empresaId: string, reason: string): Promise<void> {
+    const safeReason = reason.replaceAll("\\r", " ").replaceAll("\\n", " ").slice(0, 400);
+    const { error } = await supabase.from("whatsapp_connections").upsert({
+      company_id: empresaId,
+      status: "erro",
+      qr_code_data: null,
+      pairing_code: null,
+      last_error: safeReason || "Falha ao restaurar a sessão WhatsApp.",
+      last_activity_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    }, { onConflict: "company_id" });
+    if (error) {
+      logger.error({ empresaId, error }, "Falha ao guardar diagnóstico da restauração WhatsApp");
     }
   }
 
@@ -451,6 +469,7 @@ class SessionManager {
         status: "desconectado",
         qr_code_data: null,
         pairing_code: null,
+        last_error: null,
         last_activity_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       }, { onConflict: "company_id" }).throwOnError();
@@ -460,8 +479,35 @@ class SessionManager {
   }
 
   async shutdown(): Promise<void> {
-    const ids = [...this.sessions.keys()];
-    await Promise.allSettled(ids.map((companyId) => this.disconnect(companyId, false)));
+    // Um deploy/restart não é uma desconexão pedida pelo proprietário.
+    // Guardar as credenciais, libertar o lease e deixar a sessão pronta para
+    // restoreSessions() no processo seguinte.
+    const entries = [...this.sessions.entries()];
+    await Promise.allSettled(entries.map(async ([companyId, managed]) => {
+      clearInterval(managed.leaseTimer);
+      managed.intentionalClose = true;
+      this.sessions.delete(companyId);
+      try {
+        await managed.pendingCredsSave.catch((error: unknown) => {
+          logger.warn({ companyId, error }, "Falha numa gravação pendente antes do reinício");
+        });
+        await managed.auth.saveCreds().catch((error: unknown) => {
+          logger.warn({ companyId, error }, "Falha ao guardar credenciais antes do reinício");
+        });
+        await supabase.from("whatsapp_connections").upsert({
+          company_id: companyId,
+          status: "conectando",
+          qr_code_data: null,
+          pairing_code: null,
+          last_error: "Motor em reinício; a sessão será restaurada automaticamente.",
+          last_activity_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        }, { onConflict: "company_id" }).throwOnError();
+      } finally {
+        try { managed.socket.end(undefined); } catch { /* socket já encerrado */ }
+        await releaseSessionLease(companyId, managed.fencingToken);
+      }
+    }));
   }
 
   async getStatus(empresaId: string): Promise<SessionSnapshot> {
@@ -471,7 +517,7 @@ class SessionManager {
 
     // Another Railway replica may own this tenant's socket. Read the shared status row.
     const { data, error } = await supabase.from("whatsapp_connections")
-      .select("status, phone_number, qr_code_data, pairing_code, last_activity_at")
+      .select("status, phone_number, qr_code_data, pairing_code, last_activity_at, last_error")
       .eq("company_id", empresaId)
       .maybeSingle();
     if (error) throw new Error(`Falha ao consultar estado partilhado da sessão: ${error.message}`);
@@ -484,7 +530,7 @@ class SessionManager {
       qrCodeDataUrl: data?.qr_code_data ?? null,
       pairingCode: data?.pairing_code ?? null,
       lastActivityAt: data?.last_activity_at ?? null,
-      lastError: null,
+      lastError: data?.last_error ?? null,
     };
   }
 
@@ -512,6 +558,7 @@ class SessionManager {
       pairing_code: managed.pairingCode,
       last_activity_at: managed.lastActivityAt,
       last_connected_at: managed.status === "conectado" ? managed.lastActivityAt : undefined,
+      last_error: managed.lastError,
       updated_at: new Date().toISOString(),
     }, { onConflict: "company_id" }).throwOnError();
   }

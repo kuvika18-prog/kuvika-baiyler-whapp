@@ -41,6 +41,25 @@ async function authenticate(req: AuthenticatedRequest, res: Response, next: Next
 }
 
 async function authorizeCompany(userId: string, companyId: string): Promise<{ role: string } | null> {
+  // A propriedade registada em companies é uma relação directa e verificável.
+  // Verificá-la primeiro evita bloquear o proprietário quando falta o espelho
+  // de associação em company_members ou existe um vínculo secundário.
+  const { data: ownedCompany, error: ownerError } = await supabase
+    .from("companies")
+    .select("id")
+    .eq("id", companyId)
+    .eq("owner_user_id", userId)
+    .maybeSingle();
+
+  if (ownerError) {
+    logger.error(
+      { error: errorDetails(ownerError), userId, companyId },
+      "Falha ao validar propriedade da empresa",
+    );
+    throw new Error("Não foi possível validar a propriedade da empresa no Supabase.");
+  }
+  if (ownedCompany) return { role: "owner" };
+
   const { data, error } = await supabase
     .from("company_members")
     .select("company_id, role")
