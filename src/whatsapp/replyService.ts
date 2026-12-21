@@ -23,11 +23,11 @@ export async function sendReceiptReply(socket: WASocket, context: ReceiptContext
 
   let message: string;
   if (audit.status === "aprovado") {
-    message = `✅ *Comprovativo PDF aprovado — documento autêntico!*
+    message = `✅ *Comprovativo validado com sucesso!*
 
-Olá, *${cliente}*! O PDF do comprovativo de *${valor}* (Ref: \`${referencia}\`) passou em todas as verificações forenses e obteve *100/100*. O documento foi considerado íntegro e válido.
+Olá, *${cliente}*! Recebemos e validámos o teu comprovativo no valor de *${valor}* (Ref: \`${referencia}\`).
 
-Esta aprovação confirma a autenticidade documental; não confirma, por si só, a entrada dos fundos na conta. A conciliação bancária será realizada posteriormente. Obrigado!`;
+O teu pagamento foi registado e o teu atendimento já está a ser processado. Obrigado pela preferência!`;
   } else if (audit.status === "verificacao_bancaria") {
     message = `🟡 *Comprovativo recebido — confirmação bancária pendente*
 
@@ -35,7 +35,7 @@ Olá, *${cliente}*! Recebemos o comprovativo de *${valor}* (Ref: \`${referencia}
 
 Isto confirma a integridade estrutural do documento, mas ainda não confirma a entrada do dinheiro. Estamos a aguardar a validação do movimento no extrato bancário. Não é necessário reenviar o comprovativo.`;
   } else if (audit.status === "rejeitado") {
-    message = `❌ *Comprovativo rejeitado automaticamente*\n\nOlá, *${cliente}*! O documento de *${valor}* (Ref: ${referencia}) obteve *${audit.score}/100* na auditoria forense. Como não atingiu 100/100, não foi aprovado. Envie um novo PDF original, directamente exportado pelo banco.`;
+    message = `❌ *Comprovativo rejeitado automaticamente*\\n\\nOlá, *${cliente}*! O documento de *${valor}* (Ref: ${referencia}) obteve *${audit.score}/100* na auditoria forense. Como não atingiu 100/100, não foi aprovado. Envie um novo PDF original, directamente exportado pelo banco.`;
   } else if (audit.status === "fraude") {
     message = `⚠️ *Comprovativo Não Validado*
 
