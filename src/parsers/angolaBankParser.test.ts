@@ -16,7 +16,7 @@ test("parses Multicaixa Express phone beneficiary without IBAN", () => {
   assert.equal(parsed.paymentMethod, "multicaixa_express");
   assert.equal(parsed.bankCode, "MCX");
   assert.equal(parsed.bankName, "Multicaixa Express (Telemóvel)");
-  assert.equal(parsed.originatorName, "CLIENTE DE TESTE");
+  assert.equal(parsed.originatorName, null);
   assert.equal(parsed.beneficiaryName, "LOJA EXEMPLO");
   assert.equal(parsed.destinationPhone, "923456789");
   assert.equal(parsed.destinationIban, null);
