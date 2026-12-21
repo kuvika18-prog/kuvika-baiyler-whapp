@@ -18,10 +18,14 @@ const REQUIRED_SIGNALS = [
 
 function hasVerifiedBankSignature(signals: SignalResult[]): boolean {
   const signature = signals.find((signal) => signal.id === "binary_signature");
-  // ByteRange integrity is only structural. Approval requires an explicit
-  // cryptographic CMS verification result from a trusted bank certificate chain.
   return signature?.passou === true &&
     /CMS verificado e cadeia de confiança bancária validada/i.test(signature.evidencia);
+}
+
+function hasStructurallyValidByteRange(signals: SignalResult[]): boolean {
+  const signature = signals.find((signal) => signal.id === "binary_signature");
+  return signature?.passou === true &&
+    /ByteRange estruturalmente íntegro/i.test(signature.evidencia);
 }
 
 export function aggregateRisk(signals: SignalResult[], transactionAt: string | null, now = new Date()): AggregatedRisk {
@@ -48,7 +52,7 @@ export function aggregateRisk(signals: SignalResult[], transactionAt: string | n
   const requiredChecksPassed = REQUIRED_SIGNALS.every((id) =>
     signals.some((signal) => signal.id === id && signal.passou === true && signal.veto !== true)
   );
-  if (!requiredChecksPassed || !hasVerifiedBankSignature(signals)) {
+  if (!requiredChecksPassed || !hasStructurallyValidByteRange(signals)) {
     return { status: "revisao_manual", scoreAutenticidade, risco, signals };
   }
 
@@ -62,6 +66,11 @@ export function aggregateRisk(signals: SignalResult[], transactionAt: string | n
     return { status: "talao_antigo", scoreAutenticidade, risco, signals };
   }
 
-  // Approval is independent of the end-of-day CSV. Reconciliation remains pending.
+  // A perfect forensic score means structural checks passed, not that funds moved.
+  // Keep it out of manual review, but never mark it paid without bank-side confirmation.
+  if (!hasVerifiedBankSignature(signals)) {
+    return { status: "verificacao_bancaria", scoreAutenticidade, risco, signals };
+  }
+
   return { status: "aprovado", scoreAutenticidade, risco, signals };
 }
