@@ -3,6 +3,40 @@ import type { AuditResult, ReceiptContext } from "../types/receipt.js";
 
 const BUCKET = "kuvika-receipts";
 
+function addBusinessDays(value: string, days: number): string {
+  const date = new Date(value);
+  let added = 0;
+  while (added < days) {
+    date.setUTCDate(date.getUTCDate() + 1);
+    const weekday = date.getUTCDay();
+    if (weekday !== 0 && weekday !== 6) added += 1;
+  }
+  return date.toISOString();
+}
+
+function compensationDecision(audit: AuditResult) {
+  if (audit.status !== "aprovado") {
+    return { status: "unknown" as const, from: null, until: null };
+  }
+  const source = audit.parsed.sourceBankCode ?? null;
+  const destination = audit.parsed.destinationBankCode ?? audit.parsed.bankCode ?? null;
+  if (audit.parsed.paymentMethod === "multicaixa_express" || source === "MCX" || destination === "MCX") {
+    return { status: "not_applicable" as const, from: null, until: null };
+  }
+  if (!source || !destination || source === "OUTRO" || destination === "OUTRO") {
+    return { status: "unknown" as const, from: null, until: null };
+  }
+  if (source === destination) {
+    return { status: "not_applicable" as const, from: null, until: null };
+  }
+  const base = audit.parsed.transactionAt ?? audit.certificate.checked_at;
+  return {
+    status: "pending_compensation" as const,
+    from: addBusinessDays(base, 1),
+    until: addBusinessDays(base, 2),
+  };
+}
+
 export async function persistReceipt(buffer: Buffer, context: ReceiptContext, audit: AuditResult, keywordCount: number): Promise<string> {
   const { data: existing, error: lookupError } = await supabase.from("receipts")
     .select("id")
@@ -25,19 +59,24 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
   const dbStatus = audit.status === "aprovado" ? "confirmado"
     : audit.status === "fraude" ? "fraude" : audit.status === "rejeitado" ? "rejeitado"
       : isForBankVerification ? "em_analise" : "suspeito";
+  const compensation = compensationDecision(audit);
   const { data, error } = await supabase.from("receipts").insert({
     company_id: context.empresaId,
     source: "whatsapp",
     customer_name: audit.parsed.receiptPayerName ?? (context.pushName ? `${context.pushName} (via WhatsApp)` : null),
     customer_phone: context.remoteJid,
     bank_code: audit.parsed.bankCode,
+    source_bank_code: audit.parsed.sourceBankCode ?? null,
+    destination_bank_code: audit.parsed.destinationBankCode ?? null,
+    compensation_status: compensation.status,
+    estimated_settlement_from: compensation.from,
+    estimated_settlement_until: compensation.until,
     payment_method: audit.parsed.paymentMethod,
     reference: audit.parsed.reference,
     amount: audit.parsed.amount,
     currency_code: "AOA",
     transaction_at: audit.parsed.transactionAt,
     received_at: context.receivedAt,
-    // Registar o instante da decisão automática; received_at é apenas o instante de recepção.
     verified_at: audit.status === "aprovado" ? audit.certificate.checked_at : null,
     status: dbStatus,
     reconciliation_status: audit.status === "aprovado" || isForBankVerification ? "awaiting_statement" : "por_conciliar",
@@ -69,6 +108,10 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
         veto_reason: audit.certificate.signals.find((signal) => signal.veto === true)?.evidencia ?? null,
         decided_at: audit.certificate.checked_at,
         bank_confirmation_required: isForBankVerification,
+        compensation_status: compensation.status,
+        compensation_estimate: compensation.from && compensation.until
+          ? { from: compensation.from, until: compensation.until, calendar_note: "Estimativa de 1 a 2 dias úteis; feriados e horários bancários não considerados." }
+          : null,
         decision_reason: audit.certificate.warnings.find((warning) => warning === "Comprovativo emitido há mais de 48 horas") ?? null,
       },
     },
@@ -111,7 +154,9 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     entity_type: "receipt",
     entity_id: data.id,
     description: audit.status === "aprovado"
-      ? "Comprovativo confirmado após validação de confiança; conciliação do extrato permanece pendente."
+      ? compensation.status === "pending_compensation"
+        ? "Autenticidade documental confirmada. Transferência interbancária aguarda compensação estimada; conciliação com extracto permanece independente."
+        : "Comprovativo confirmado após validação documental; conciliação com extracto permanece independente."
       : isForBankVerification
         ? "Verificações forenses estruturais concluídas com 100/100. A confirmação bancária do movimento ainda está pendente; nenhum pagamento foi marcado como confirmado."
         : audit.status === "fraude"
@@ -120,8 +165,8 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
             ? audit.certificate.warnings.includes("Comprovativo emitido há mais de 48 horas")
               ? "Comprovativo rejeitado automaticamente: Comprovativo emitido há mais de 48 horas."
               : `Comprovativo rejeitado automaticamente: score forense ${audit.score}/100, abaixo do mínimo de 100/100.`
-            : "Comprovativo recebido e encaminhado para revisão técnica." ,
-    metadata: { receipt_id: data.id, score: audit.score, status: audit.status },
+            : "Comprovativo recebido e encaminhado para revisão técnica.",
+    metadata: { receipt_id: data.id, score: audit.score, status: audit.status, compensation_status: compensation.status },
   });
   if (activityError) {
     console.error("[KUVIKA-AUDIT-LOG] Não foi possível registar a actividade do comprovativo", {
