@@ -1,5 +1,6 @@
 import { downloadMediaMessage, type WAMessage, type WASocket } from "@whiskeysockets/baileys";
 import { enqueueReceipt } from "../queue/receiptQueue.js";
+import { sendHumanizedWhatsAppMessage } from "./replyService.js";
 import { MAX_RECEIPT_BYTES } from "../filters/documentFilter.js";
 import type { ReceiptContext } from "../types/receipt.js";
 
@@ -53,7 +54,7 @@ export async function handleIncomingMessages(empresaId:string,socket:WASocket,me
    };
    console.info("[KUVIKA-PDF] PDF descarregado e encaminhado para fila",{empresaId,messageId,size:buffer.length});
    void enqueueReceipt(buffer,context,socket).then(async()=>{
-    await socket.sendMessage(remoteJid,{text:"Recebemos o teu comprovativo PDF. O documento foi guardado e está em processamento. Esta mensagem ainda não confirma a entrada do pagamento."});
+    await sendHumanizedWhatsAppMessage(socket,remoteJid,"Recebemos o teu comprovativo PDF. O documento foi guardado e está em processamento. Esta mensagem ainda não confirma a entrada do pagamento.");
    }).catch(async error=>{
     console.error("[KUVIKA-QUEUE] Falha ao enfileirar PDF",{empresaId,messageId,error});
     await socket.sendMessage(remoteJid,{text:"Não conseguimos guardar o teu comprovativo neste momento. Por favor, tenta enviá-lo novamente mais tarde."}).catch(replyError=>{

@@ -37,6 +37,8 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     currency_code: "AOA",
     transaction_at: audit.parsed.transactionAt,
     received_at: context.receivedAt,
+    // Registar o instante da decisão automática; received_at é apenas o instante de recepção.
+    verified_at: audit.status === "aprovado" ? audit.certificate.checked_at : null,
     status: dbStatus,
     reconciliation_status: audit.status === "aprovado" || isForBankVerification ? "awaiting_statement" : "por_conciliar",
     file_path: path,
@@ -67,6 +69,7 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
         veto_reason: audit.certificate.signals.find((signal) => signal.veto === true)?.evidencia ?? null,
         decided_at: audit.certificate.checked_at,
         bank_confirmation_required: isForBankVerification,
+        decision_reason: audit.certificate.warnings.find((warning) => warning === "Comprovativo emitido há mais de 48 horas") ?? null,
       },
     },
     parser_name: "kuvika-angola-bank-parser-v3",
@@ -114,7 +117,9 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
         : audit.status === "fraude"
           ? "Comprovativo bloqueado por veto de segurança."
           : audit.status === "rejeitado"
-            ? `Comprovativo rejeitado automaticamente: score forense ${audit.score}/100, abaixo do mínimo de 100/100.`
+            ? audit.certificate.warnings.includes("Comprovativo emitido há mais de 48 horas")
+              ? "Comprovativo rejeitado automaticamente: Comprovativo emitido há mais de 48 horas."
+              : `Comprovativo rejeitado automaticamente: score forense ${audit.score}/100, abaixo do mínimo de 100/100.`
             : "Comprovativo recebido e encaminhado para revisão técnica." ,
     metadata: { receipt_id: data.id, score: audit.score, status: audit.status },
   });

@@ -51,9 +51,16 @@ test("missing required signals are rejected automatically", () => {
   assert.equal(result.scoreAutenticidade, 100);
 });
 
-test("a perfect document is approved regardless of transaction date", () => {
-  const old = new Date(now.getTime() - 49 * 60 * 60 * 1000).toISOString();
+test("a receipt older than 48 hours is rejected immediately", () => {
+  const old = new Date(now.getTime() - 48 * 60 * 60 * 1000 - 1).toISOString();
   const result = aggregateRisk(complete(), old, now);
+  assert.equal(result.status, "rejeitado");
+  assert.equal(result.decisionReason, "Comprovativo emitido há mais de 48 horas");
+});
+
+test("a receipt exactly 48 hours old remains eligible", () => {
+  const boundary = new Date(now.getTime() - 48 * 60 * 60 * 1000).toISOString();
+  const result = aggregateRisk(complete(), boundary, now);
   assert.equal(result.status, "aprovado");
 });
 
@@ -67,10 +74,11 @@ test("risk above 60 is automatically rejected as fraud", () => {
   assert.equal(result.status, "fraude");
 });
 
-test("future transaction date does not block document authenticity approval", () => {
+test("a future transaction date is rejected", () => {
   const future = new Date(now.getTime() + 60_000).toISOString();
   const result = aggregateRisk(complete(), future, now);
-  assert.equal(result.status, "aprovado");
+  assert.equal(result.status, "rejeitado");
+  assert.equal(result.decisionReason, "Comprovativo emitido há mais de 48 horas");
 });
 
 test("ByteRange that excludes trailing bytes vetoes the document", async () => {

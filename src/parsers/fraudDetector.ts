@@ -79,7 +79,7 @@ export async function auditReceipt(
     status: aggregate.status,
     checked_at: new Date().toISOString(),
     findings,
-    warnings,
+    warnings: aggregate.decisionReason ? [...warnings, aggregate.decisionReason] : warnings,
     signals: aggregate.signals,
     bank: parsed.bankName,
     extracted: {
