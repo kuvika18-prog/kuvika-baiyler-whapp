@@ -2,6 +2,7 @@ import { downloadMediaMessage, type WAMessage, type WASocket } from "@whiskeysoc
 import { enqueueReceipt } from "../queue/receiptQueue.js";
 import { sendHumanizedWhatsAppMessage } from "./replyService.js";
 import { MAX_RECEIPT_BYTES } from "../filters/documentFilter.js";
+import { supabase } from "../config/supabase.js";
 import type { ReceiptContext } from "../types/receipt.js";
 
 type UnknownRecord = Record<string, unknown>;
@@ -18,6 +19,27 @@ function getPdfDocument(message:unknown):UnknownRecord|null{
  const name=typeof document.fileName==="string"?document.fileName.toLowerCase():"";
  return mime==="application/pdf"||name.endsWith(".pdf")?document:null;
 }
+function getSelectedRowId(message: unknown): string | null {
+ const unwrapped = unwrapMessage(message);
+ const listResponse = asRecord(unwrapped?.listResponseMessage);
+ const singleSelectReply = asRecord(listResponse?.singleSelectReply);
+ const selected = singleSelectReply?.selectedRowId;
+ if (typeof selected === "string" && selected) return selected;
+ const buttonResponse = asRecord(unwrapped?.buttonsResponseMessage);
+ const buttonId = buttonResponse?.selectedButtonId;
+ if (typeof buttonId === "string" && buttonId) return buttonId;
+ const interactive = asRecord(unwrapped?.interactiveResponseMessage);
+ const nativeFlow = asRecord(interactive?.nativeFlowResponseMessage);
+ const params = nativeFlow?.paramsJson;
+ if (typeof params === "string") {
+  try {
+   const parsed = JSON.parse(params) as UnknownRecord;
+   const id = parsed.id ?? parsed.row_id ?? parsed.selectedRowId;
+   if (typeof id === "string" && id) return id;
+  } catch { /* ignore unsupported interactive payloads */ }
+ }
+ return null;
+}
 function getImageCaption(message:unknown):string{
  const unwrapped=unwrapMessage(message);const image=asRecord(unwrapped?.imageMessage);
  return typeof image?.caption==="string"?image.caption:"";
@@ -27,6 +49,32 @@ export async function handleIncomingMessages(empresaId:string,socket:WASocket,me
  for(const message of messages){
   const remoteJid=message.key.remoteJid;const messageId=message.key.id;
   if(!remoteJid||!messageId||message.key.fromMe===true||remoteJid==="status@broadcast"||remoteJid.endsWith("@g.us"))continue;
+  const selectedRowId = getSelectedRowId(message.message);
+  if (selectedRowId?.startsWith("kuvika:receipt-category:")) {
+   const parts = selectedRowId.split(":");
+   const receiptId = parts[2] ?? "";
+   const categoryId = parts[3] ?? "";
+   try {
+    if (!receiptId || !categoryId) throw new Error("A escolha de categoria não contém um identificador válido.");
+    const { data: category, error: categoryError } = await supabase.from("receipt_categories")
+     .select("id,name").eq("id", categoryId).eq("company_id", empresaId).eq("is_active", true).maybeSingle();
+    if (categoryError) throw categoryError;
+    if (!category) throw new Error("A categoria seleccionada já não está activa nesta empresa.");
+    const { data: updated, error: updateError } = await supabase.from("receipts")
+     .update({ category_id: category.id })
+     .eq("id", receiptId).eq("company_id", empresaId)
+     .eq("whatsapp_remote_jid", remoteJid)
+     .in("status", ["confirmado","aprovado"])
+     .select("id").maybeSingle();
+    if (updateError) throw updateError;
+    if (!updated) throw new Error("Não foi encontrado um comprovativo confirmado deste número WhatsApp.");
+    await sendHumanizedWhatsAppMessage(socket, remoteJid, "Categoria atribuída ao comprovativo " + receiptId.slice(0,8) + ": *" + category.name + "*. O contabilista verá esta classificação no portal.");
+   } catch (error) {
+    console.error("[KUVIKA-WHATSAPP] Falha ao guardar categoria do comprovativo", { empresaId, messageId, selectedRowId, error });
+    await sendHumanizedWhatsAppMessage(socket, remoteJid, "Não foi possível guardar esta categoria. Abra o painel Kuvika e seleccione a categoria directamente no comprovativo.");
+   }
+   continue;
+  }
   const caption=getImageCaption(message.message);
   if(caption&&/\b(pago|comprovativo|transfer[eê]ncia)\b/i.test(caption)){
    try{
