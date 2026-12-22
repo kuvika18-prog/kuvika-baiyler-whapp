@@ -103,9 +103,12 @@ export function parseAngolaBankReceipt(text: string): ParsedAngolaReceipt {
     /(?:Origem|Ordenante)\s*[-:]\s*(BAI|BFA|BIC|ATL|SOL|MCX|Multicaixa Express|Banco [A-Za-zÀ-ÿ ]{2,45})\b/i,
   ]);
   const sourceBankCode = bankCodeFromName(sourceBankLabel);
+  const destinationBankLabel = firstMatch(compact, [
+    /(?:Banco\\s+de\\s+Destino|Banco\\s+Benefici[aá]rio|Institui[cç][ãa]o\\s+de\\s+Destino)\\s*[:\\-]\\s*([A-Za-zÀ-ÿ0-9 .-]{2,70})/i,
+  ]);
   const destinationBankCode = destinationIban && bank?.code
     ? bank.code
-    : isMulticaixaExpress ? "MCX" : null;
+    : bankCodeFromName(destinationBankLabel) ?? (isMulticaixaExpress ? "MCX" : null);
 
   const rawAmount = firstMatch(compact, [
     /(?:Montante|Valor|Total)\s*[:\-]?\s*([\d. ]+(?:,[\d]{1,2})?)\s*(?:Kz|AKZ|AOA)?/i,
