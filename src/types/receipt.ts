@@ -10,6 +10,8 @@ export interface ReceiptContext {
 export interface ParsedAngolaReceipt {
   bankCode: string;
   bankName: string;
+  sourceBankCode: string | null;
+  destinationBankCode: string | null;
   amount: number | null;
   reference: string | null;
   destinationIban: string | null;

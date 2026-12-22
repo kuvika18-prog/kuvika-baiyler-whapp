@@ -5,7 +5,7 @@ import { filterBankPdf } from "../filters/documentFilter.js";
 import { parseAngolaBankReceipt } from "../parsers/angolaBankParser.js";
 import { auditReceipt } from "../parsers/fraudDetector.js";
 import { persistReceipt } from "../services/supabaseService.js";
-import { sendHumanizedWhatsAppMessage, sendReceiptReply } from "../whatsapp/replyService.js";
+import { sendHumanizedWhatsAppMessage, sendReceiptCategoryPrompt, sendReceiptReply } from "../whatsapp/replyService.js";
 import type { ReceiptContext } from "../types/receipt.js";
 
 const BUCKET = "kuvika-receipts";

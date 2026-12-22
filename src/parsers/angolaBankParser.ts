@@ -15,6 +15,19 @@ const BANKS: Record<string, { code: string; name: string }> = {
   "0064": { code: "OUTRO", name: "Banco Prestígio" },
 };
 
+function bankCodeFromName(value: string | null): string | null {
+  if (!value) return null;
+  const text = value.toLocaleUpperCase("pt-AO").normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  if (/\bBAI\b|BANCO ANGOLANO DE INVESTIMENTOS/.test(text)) return "BAI";
+  if (/\bBFA\b|BANCO DE FOMENTO ANGOLA/.test(text)) return "BFA";
+  if (/\bATL\b|MILLENNIUM ATLANTICO|BANCO ATLANTICO/.test(text)) return "ATL";
+  if (/\bBIC\b|BANCO BIC/.test(text)) return "BIC";
+  if (/\bSOL\b|BANCO SOL/.test(text)) return "SOL";
+  if (/MULTICAIXA|\bMCX\b|EMIS/.test(text)) return "MCX";
+  if (/BANCO KEVE|\bKEVE\b|\bBPC\b|CAIXA ANGOLA|STANDARD BANK|BANCO YETU|\bBNI\b|BANCO PRESTIGIO/.test(text)) return "OUTRO";
+  return null;
+}
+
 export function normalizeIban(value: string): string {
   return value.replace(/[\s.-]/g, "").toUpperCase();
 }
@@ -59,24 +72,15 @@ function parseAngolaDate(value: string | null): string | null {
   const iso = normalized.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T]+(\d{2}:\d{2}(?::\d{2})?))?$/);
   const dmy = normalized.match(/^(\d{2})[/-](\d{2})[/-](\d{4})(?:[ T]+(\d{2}:\d{2}(?::\d{2})?))?$/);
   if (!iso && !dmy) return null;
-
   const year = Number(iso ? iso[1] : dmy![3]);
   const month = Number(iso ? iso[2] : dmy![2]);
   const day = Number(iso ? iso[3] : dmy![1]);
   const time = (iso ? iso[4] : dmy![4]) ?? "00:00:00";
   const [hour, minute, second = "00"] = time.split(":");
-  const hours = Number(hour);
-  const minutes = Number(minute);
-  const seconds = Number(second);
+  const hours = Number(hour), minutes = Number(minute), seconds = Number(second);
   const localDate = new Date(Date.UTC(year, month - 1, day, hours, minutes, seconds));
-
-  if (
-    localDate.getUTCFullYear() !== year ||
-    localDate.getUTCMonth() !== month - 1 ||
-    localDate.getUTCDate() !== day ||
-    hours > 23 || minutes > 59 || seconds > 59
-  ) return null;
-
+  if (localDate.getUTCFullYear() !== year || localDate.getUTCMonth() !== month - 1 ||
+      localDate.getUTCDate() !== day || hours > 23 || minutes > 59 || seconds > 59) return null;
   return new Date(localDate.getTime() - 60 * 60 * 1000).toISOString();
 }
 
@@ -94,18 +98,29 @@ export function parseAngolaBankReceipt(text: string): ParsedAngolaReceipt {
   const destinationIban = rawIban ? normalizeIban(rawIban) : null;
   const bank = destinationIban ? BANKS[destinationIban.slice(4, 8)] : undefined;
 
+  const sourceBankLabel = firstMatch(compact, [
+    /(?:Banco\s+de\s+Origem|Banco\s+do\s+Ordenante|Banco\s+Remetente|Institui[cç][ãa]o\s+de\s+Origem)\s*[:\-]\s*([A-Za-zÀ-ÿ0-9 .-]{2,70})/i,
+    /(?:Origem|Ordenante)\s*[-:]\s*(BAI|BFA|BIC|ATL|SOL|MCX|Multicaixa Express|Banco [A-Za-zÀ-ÿ ]{2,45})\b/i,
+  ]);
+  const headerLine = source.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? null;
+  const sourceBankCode = bankCodeFromName(sourceBankLabel) ?? bankCodeFromName(headerLine);
+  const destinationBankLabel = firstMatch(compact, [
+    /(?:Banco\s+de\s+Destino|Banco\s+Benefici[aá]rio|Institui[cç][ãa]o\s+de\s+Destino)\s*[:\-]\s*([A-Za-zÀ-ÿ0-9 .-]{2,70})/i,
+  ]);
+  const destinationBankCode = destinationIban && bank?.code
+    ? bank.code
+    : bankCodeFromName(destinationBankLabel) ?? (isMulticaixaExpress ? "MCX" : null);
+
   const rawAmount = firstMatch(compact, [
-    /(?:Montante|Valor|Total)\s*[:\-]?\s*([\d. ]+(?:,\d{1,2})?)\s*(?:Kz|AKZ|AOA)?/i,
-    /([\d. ]+,\d{2})\s*(?:Kz|AKZ|AOA)\b/i,
+    /(?:Montante|Valor|Total)\s*[:\-]?\s*([\d. ]+(?:,[\d]{1,2})?)\s*(?:Kz|AKZ|AOA)?/i,
+    /([\d. ]+,[\d]{2})\s*(?:Kz|AKZ|AOA)\b/i,
   ]);
   const amount = parseAmount(rawAmount);
-
   const reference = firstMatch(compact, [
     /(?:ID\s*(?:da\s*)?(?:Transa(?:ç|c)[ãa]o|Opera(?:ç|c)[ãa]o)|Transac[cç][aã]o|Transa[cç][aã]o|N(?:[úu]mero|[ºo.]?)?\s*(?:da\s*)?Opera(?:ç|c)[ãa]o|Refer[eê]ncia|C[oó]digo\s*(?:da\s*)?Opera(?:ç|c)[ãa]o)\s*[:#\-]?\s*([A-Z0-9-]{5,40})/i,
     /\b(?:TRX|TXN)[- ]?([A-Z0-9-]{6,32})\b/i,
   ]);
 
-  // Extract only values explicitly associated with bank-document labels.
   const extractLabelledName = (labels: string[]): string | null => {
     for (const line of source.split(/\r?\n/)) {
       const label = labels.join("|");
@@ -132,7 +147,6 @@ export function parseAngolaBankReceipt(text: string): ParsedAngolaReceipt {
     /Benefici[aá]rio\s*[:\-]?\s*[^\r\n]{0,55}?((?:\+244\s*)?9\d(?:[\s.-]?\d){7})/i,
   ]);
   const destinationPhone = destinationPhoneRaw ? normalizeAngolaPhone(destinationPhoneRaw) : null;
-
   const originatorPhoneRaw = firstMatch(source, [
     /(?:Telefone|Telem[oó]vel)\s+(?:do\s+)?(?:Ordenante|Pagador|Remetente)\s*[:\-]?\s*(\+?\d[\d\s().-]{7,18})/i,
     /(?:N[uú]mero\s+(?:do\s+)?(?:Pagador|Ordenante|Origem))\s*[:\-]?\s*(\+?\d[\d\s().-]{7,18})/i,
@@ -143,25 +157,16 @@ export function parseAngolaBankReceipt(text: string): ParsedAngolaReceipt {
     /(?:Data(?:\s*(?:\/|e)\s*Hora|\s+(?:(?:da|de|do)\s+)?(?:Opera(?:ç|c)[ãa]o|Transa(?:ç|c)[ãa]o|Transfer[eê]ncia|Movimento))?)\s*[:\-]?\s*((?:\d{4}-\d{2}-\d{2}|\d{2}[/-]\d{2}[/-]\d{4})(?:[ T]+\d{2}:\d{2}(?::\d{2})?)?)/i,
   ]);
   const transactionAt = parseAngolaDate(dateValue);
-
-  const paymentMethod = isMulticaixaExpress
-    ? "multicaixa_express"
-    : /DEP[ÓO]SITO/i.test(upper)
-      ? "deposito"
-      : /TRANSFER[EÊ]NCIA|TRANSFER/i.test(upper)
-        ? "transferencia"
-        : "outro";
+  const paymentMethod = isMulticaixaExpress ? "multicaixa_express"
+    : /DEP[ÓO]SITO/i.test(upper) ? "deposito"
+      : /TRANSFER[EÊ]NCIA|TRANSFER/i.test(upper) ? "transferencia" : "outro";
 
   return {
-    // If the PDF contains an IBAN, the bank encoded in that IBAN takes precedence
-    // over the broad Multicaixa/EMIS channel marker.
-    bankCode: destinationIban && bank?.code ? bank.code : isMulticaixaExpress ? "MCX" : bank?.code ?? "OUTRO",
-    bankName: destinationIban && bank
-      ? bank.name
-      : isMulticaixaExpress
-        ? (destinationPhone ? "Multicaixa Express (Telemóvel)" : "Multicaixa Express")
-        : bank?.name ?? "Banco não identificado",
-    amount, reference, destinationIban, destinationPhone, beneficiaryName, receiptPayerName,
-    originatorName, originatorPhone, transactionAt, paymentMethod,
+    bankCode: destinationBankCode ?? "OUTRO",
+    bankName: destinationIban && bank ? bank.name
+      : destinationBankLabel ?? (isMulticaixaExpress ? (destinationPhone ? "Multicaixa Express (Telemóvel)" : "Multicaixa Express")
+        : bank?.name ?? "Banco não identificado"),
+    sourceBankCode, destinationBankCode, amount, reference, destinationIban, destinationPhone,
+    beneficiaryName, receiptPayerName, originatorName, originatorPhone, transactionAt, paymentMethod,
   };
 }

@@ -181,3 +181,24 @@ test("separates PDF beneficiary, PDF payer and WhatsApp sender semantics", () =>
   assert.equal(mcx.beneficiaryName, "HIGINO ANTONIO MATEUS");
   assert.equal(mcx.receiptPayerName, null);
 });
+
+test("identifies origin and destination banks only from explicit PDF fields", () => {
+  const parsed = parseAngolaBankReceipt([
+    "Transferência interbancária",
+    "Banco de Origem: BAI",
+    "IBAN Destino: AO0600060000000000000000000",
+    "Ordenante: CLIENTE TESTE",
+    "Montante: 3.000,00 Kz",
+  ].join("\n"));
+  assert.equal(parsed.sourceBankCode, "BAI");
+  assert.equal(parsed.destinationBankCode, "BFA");
+  assert.equal(parsed.bankCode, "BFA");
+
+  const unknown = parseAngolaBankReceipt([
+    "Transferência bancária",
+    "Ordenante: CLIENTE TESTE",
+    "Montante: 3.000,00 Kz",
+  ].join("\n"));
+  assert.equal(unknown.sourceBankCode, null);
+  assert.equal(unknown.destinationBankCode, null);
+});
