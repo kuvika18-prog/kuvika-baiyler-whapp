@@ -104,6 +104,46 @@ async function requireWhatsAppManager(userId: string, companyId: string): Promis
   return membership?.role === "owner" || membership?.role === "manager";
 }
 
+
+function internalTokenMatches(candidate: string, expected: string): boolean {
+  if (!candidate || candidate.length !== expected.length) return false;
+  let difference = 0;
+  for (let index = 0; index < candidate.length; index += 1) {
+    difference |= candidate.charCodeAt(index) ^ expected.charCodeAt(index);
+  }
+  return difference === 0;
+}
+
+// Private server-to-server endpoint used by the verified Kursinha webhook.
+// It is intentionally registered before the user JWT middleware.
+router.post("/internal/whatsapp/send", async (req: Request, res: Response) => {
+  const expectedToken = process.env.KUVIKA_INTERNAL_API_TOKEN ?? "";
+  const suppliedToken = req.header("x-kuvika-internal-token") ?? "";
+  if (!expectedToken) return res.status(503).json({ error: "Internal messaging is not configured." });
+  if (!internalTokenMatches(suppliedToken, expectedToken)) {
+    return res.status(401).json({ error: "Unauthorized." });
+  }
+
+  const companyId = typeof req.body?.companyId === "string" ? req.body.companyId : "";
+  const phoneNumber = typeof req.body?.phoneNumber === "string" ? req.body.phoneNumber.trim() : "";
+  const message = typeof req.body?.message === "string" ? req.body.message.trim() : "";
+  const normalizedPhone = phoneNumber.replace(/[\s().-]/g, "");
+
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(companyId)
+      || !/^\+?[1-9]\d{8,14}$/.test(normalizedPhone)
+      || !message || message.length > 1000) {
+    return res.status(400).json({ error: "Invalid messaging request." });
+  }
+
+  try {
+    await sessionManager.sendTextMessage(companyId, normalizedPhone, message);
+    return res.status(202).json({ sent: true });
+  } catch (error) {
+    logger.warn({ error: errorDetails(error), companyId }, "Falha ao enviar notificação transaccional WhatsApp");
+    return res.status(503).json({ sent: false, error: "WhatsApp session unavailable." });
+  }
+});
+
 router.use(authenticate);
 
 // Accountant requests use the active company membership and never expose session credentials.
