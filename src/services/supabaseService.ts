@@ -37,6 +37,8 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
     currency_code: "AOA",
     transaction_at: audit.parsed.transactionAt,
     received_at: context.receivedAt,
+    // Registar o instante da decisão automática; received_at é apenas o instante de recepção.
+    verified_at: audit.status === "aprovado" ? audit.certificate.checked_at : null,
     status: dbStatus,
     reconciliation_status: audit.status === "aprovado" || isForBankVerification ? "awaiting_statement" : "por_conciliar",
     file_path: path,
