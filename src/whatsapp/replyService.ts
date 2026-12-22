@@ -93,7 +93,7 @@ export async function sendReceiptCategoryPrompt(
   const { data, error } = await supabase.from("receipt_categories")
     .select("id,name,pgc_root_code,retention_enabled")
     .eq("company_id", companyId).eq("is_active", true)
-    .order("sort_order", { ascending: true }).limit(10);
+    .order("sort_order", { ascending: true }).limit(30);
   if (error) throw new Error("Não foi possível carregar as categorias da empresa: " + error.message);
   const categories = data ?? [];
   if (!categories.length) {
@@ -101,19 +101,22 @@ export async function sendReceiptCategoryPrompt(
     return;
   }
 
-  const rows = categories.map((category) => ({
-    title: String(category.name).slice(0, 24),
-    description: "PGC " + category.pgc_root_code + (category.retention_enabled ? " · retenção configurada" : ""),
-    rowId: "kuvika:receipt-category:" + receiptId + ":" + category.id,
-  }));
-  await delay(1_000);
-  await socket.sendMessage(jid, {
-    listMessage: {
-      title: "Classificar comprovativo",
-      description: "Escolha a natureza desta operação. Esta escolha ficará ligada apenas ao comprovativo " + receiptId.slice(0, 8) + ".",
-      buttonText: "Escolher categoria",
-      listType: 1,
-      sections: [{ title: "Categorias da empresa", rows }],
-    },
-  } as any);
+  const groups = Array.from({ length: Math.ceil(categories.length / 10) }, (_, index) => categories.slice(index * 10, index * 10 + 10));
+  for (let index = 0; index < groups.length; index += 1) {
+    const rows = groups[index]!.map((category) => ({
+      title: String(category.name).slice(0, 24),
+      description: "PGC " + category.pgc_root_code + (category.retention_enabled ? " · retenção configurada" : ""),
+      rowId: "kuvika:receipt-category:" + receiptId + ":" + category.id,
+    }));
+    await delay(1_000);
+    await socket.sendMessage(jid, {
+      listMessage: {
+        title: "Classificar comprovativo",
+        description: "Escolha a natureza do comprovativo " + receiptId.slice(0, 8) + " · lista " + (index + 1) + "/" + groups.length + ".",
+        buttonText: "Escolher categoria",
+        listType: 1,
+        sections: [{ title: "Categorias da empresa", rows }],
+      },
+    } as any);
+  }
 }
