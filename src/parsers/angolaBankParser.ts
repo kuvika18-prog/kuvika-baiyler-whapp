@@ -104,7 +104,7 @@ export function parseAngolaBankReceipt(text: string): ParsedAngolaReceipt {
   ]);
   const sourceBankCode = bankCodeFromName(sourceBankLabel);
   const destinationBankLabel = firstMatch(compact, [
-    /(?:Banco\\s+de\\s+Destino|Banco\\s+Benefici[aá]rio|Institui[cç][ãa]o\\s+de\\s+Destino)\\s*[:\\-]\\s*([A-Za-zÀ-ÿ0-9 .-]{2,70})/i,
+    /(?:Banco\s+de\s+Destino|Banco\s+Benefici[aá]rio|Institui[cç][ãa]o\s+de\s+Destino)\s*[:\-]\s*([A-Za-zÀ-ÿ0-9 .-]{2,70})/i,
   ]);
   const destinationBankCode = destinationIban && bank?.code
     ? bank.code
