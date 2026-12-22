@@ -163,8 +163,8 @@ export function parseAngolaBankReceipt(text: string): ParsedAngolaReceipt {
   return {
     bankCode: destinationBankCode ?? "OUTRO",
     bankName: destinationIban && bank ? bank.name
-      : isMulticaixaExpress ? (destinationPhone ? "Multicaixa Express (Telemóvel)" : "Multicaixa Express")
-        : bank?.name ?? "Banco não identificado",
+      : destinationBankLabel ?? (isMulticaixaExpress ? (destinationPhone ? "Multicaixa Express (Telemóvel)" : "Multicaixa Express")
+        : bank?.name ?? "Banco não identificado"),
     sourceBankCode, destinationBankCode, amount, reference, destinationIban, destinationPhone,
     beneficiaryName, receiptPayerName, originatorName, originatorPhone, transactionAt, paymentMethod,
   };
