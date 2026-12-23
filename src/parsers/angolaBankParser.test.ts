@@ -208,7 +208,7 @@ test("identifies origin and destination banks only from explicit PDF fields", ()
 test("classifies a structured BAI bank transfer as PAYMENT_PROOF", () => {
   const result = classifyDocument([
     "BAI - COMPROVATIVO DE TRANSFERENCIA",
-    "IBAN Destino: AO06004000000000000000000",
+    "IBAN Destino: AO06004000000000000000033",
     "Montante: 12.500,00 Kz",
     "Data/Hora: 19/12/2026 14:30",
     "Nº de Operação: BAI12345678",
