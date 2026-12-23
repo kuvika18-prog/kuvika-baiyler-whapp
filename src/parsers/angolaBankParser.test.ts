@@ -156,7 +156,7 @@ test("parses common BAI/BFA transaction date label variants", () => {
       "BAI - TRANSFERÊNCIA",
       label + ": 19/12/2026 14:30",
       "Montante: 5.000,00 Kz",
-    ].join("\\n"));
+    ].join("\n"));
     assert.equal(parsed.transactionAt, "2026-12-19T13:30:00.000Z", label);
   }
 });
@@ -212,7 +212,7 @@ test("classifies a structured BAI bank transfer as PAYMENT_PROOF", () => {
     "Montante: 12.500,00 Kz",
     "Data/Hora: 19/12/2026 14:30",
     "Nº de Operação: BAI12345678",
-  ].join("\\n"), { isPdf: true, pageCount: 1, fileSizeBytes: 12000 });
+  ].join("\n"), { isPdf: true, pageCount: 1, fileSizeBytes: 12000 });
   assert.equal(result.classification, "PAYMENT_PROOF");
 });
 
@@ -224,13 +224,13 @@ test("classifies a structured Multicaixa Express transfer using destination mobi
     "Montante: 3.000,00 Kz",
     "Data/Hora: 19/12/2026 14:30",
     "ID da Transação: ABC1234567",
-  ].join("\\n"), { isPdf: true, pageCount: 1, fileSizeBytes: 9000 });
+  ].join("\n"), { isPdf: true, pageCount: 1, fileSizeBytes: 9000 });
   assert.equal(result.classification, "PAYMENT_PROOF");
 });
 
 test("classifies proforma and contract documents as NON_FINANCIAL_DOCUMENT", () => {
   for (const phrase of ["Fatura Proforma", "Contrato", "Orçamento", "Catálogo"]) {
-    const result = classifyDocument(phrase + "\\nFornecedor: Empresa de Teste\\nValor: 50.000 Kz", {
+    const result = classifyDocument(phrase + "\nFornecedor: Empresa de Teste\nValor: 50.000 Kz", {
       isPdf: true, pageCount: 1, fileSizeBytes: 5000,
     });
     assert.equal(result.classification, "NON_FINANCIAL_DOCUMENT", phrase);
@@ -238,7 +238,7 @@ test("classifies proforma and contract documents as NON_FINANCIAL_DOCUMENT", () 
 });
 
 test("classifies ambiguous bank mentions as INCONCLUSIVE_DOCUMENT", () => {
-  const result = classifyDocument("BAI\\nDocumento de informação\\nValor: 12.000 Kz", {
+  const result = classifyDocument("BAI\nDocumento de informação\nValor: 12.000 Kz", {
     isPdf: true, pageCount: 1, fileSizeBytes: 5000,
   });
   assert.equal(result.classification, "INCONCLUSIVE_DOCUMENT");
