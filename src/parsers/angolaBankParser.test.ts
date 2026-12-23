@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { normalizeAngolaPhone, parseAngolaBankReceipt } from "./angolaBankParser.js";
-import { classifyDocument } from "../filters/documentFilter.js";
+import { classifyDocument } from "../filters/classifyDocument.js";
 
 test("parses Multicaixa Express phone beneficiary without IBAN", () => {
   const parsed = parseAngolaBankReceipt([
