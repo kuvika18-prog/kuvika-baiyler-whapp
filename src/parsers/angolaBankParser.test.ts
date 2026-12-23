@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { normalizeAngolaPhone, parseAngolaBankReceipt } from "./angolaBankParser.js";
+import { classifyDocument } from "../filters/classifyDocument.js";
 
 test("parses Multicaixa Express phone beneficiary without IBAN", () => {
   const parsed = parseAngolaBankReceipt([
@@ -155,7 +156,7 @@ test("parses common BAI/BFA transaction date label variants", () => {
       "BAI - TRANSFERÊNCIA",
       label + ": 19/12/2026 14:30",
       "Montante: 5.000,00 Kz",
-    ].join("\\n"));
+    ].join("\n"));
     assert.equal(parsed.transactionAt, "2026-12-19T13:30:00.000Z", label);
   }
 });
@@ -201,4 +202,50 @@ test("identifies origin and destination banks only from explicit PDF fields", ()
   ].join("\n"));
   assert.equal(unknown.sourceBankCode, null);
   assert.equal(unknown.destinationBankCode, null);
+});
+
+
+test("classifies a structured BAI bank transfer as PAYMENT_PROOF", () => {
+  const result = classifyDocument([
+    "BAI - COMPROVATIVO DE TRANSFERENCIA",
+    "IBAN Destino: AO06004000000000000000033",
+    "Montante: 12.500,00 Kz",
+    "Data/Hora: 19/12/2026 14:30",
+    "Nº de Operação: BAI12345678",
+  ].join("\n"), { isPdf: true, pageCount: 1, fileSizeBytes: 12000 });
+  assert.equal(result.classification, "PAYMENT_PROOF");
+});
+
+test("classifies a structured Multicaixa Express transfer using destination mobile as evidence", () => {
+  const result = classifyDocument([
+    "EMIS - MULTICAIXA EXPRESS",
+    "Beneficiário: LOJA EXEMPLO",
+    "Telefone Beneficiário: +244 923 456 789",
+    "Montante: 3.000,00 Kz",
+    "Data/Hora: 19/12/2026 14:30",
+    "ID da Transação: ABC1234567",
+  ].join("\n"), { isPdf: true, pageCount: 1, fileSizeBytes: 9000 });
+  assert.equal(result.classification, "PAYMENT_PROOF");
+});
+
+test("classifies proforma and contract documents as NON_FINANCIAL_DOCUMENT", () => {
+  for (const phrase of ["Fatura Proforma", "Contrato", "Orçamento", "Catálogo"]) {
+    const result = classifyDocument(phrase + "\nFornecedor: Empresa de Teste\nValor: 50.000 Kz", {
+      isPdf: true, pageCount: 1, fileSizeBytes: 5000,
+    });
+    assert.equal(result.classification, "NON_FINANCIAL_DOCUMENT", phrase);
+  }
+});
+
+test("classifies ambiguous bank mentions as INCONCLUSIVE_DOCUMENT", () => {
+  const result = classifyDocument("BAI\nDocumento de informação\nValor: 12.000 Kz", {
+    isPdf: true, pageCount: 1, fileSizeBytes: 5000,
+  });
+  assert.equal(result.classification, "INCONCLUSIVE_DOCUMENT");
+});
+
+test("classifies image-only, encrypted and corrupted PDFs as INCONCLUSIVE_DOCUMENT", () => {
+  assert.equal(classifyDocument("", { isPdf: true, pageCount: 1, fileSizeBytes: 5000 }).classification, "INCONCLUSIVE_DOCUMENT");
+  assert.equal(classifyDocument("", { isPdf: true, encrypted: true, extractionError: "password required" }).classification, "INCONCLUSIVE_DOCUMENT");
+  assert.equal(classifyDocument("", { isPdf: true, corrupted: true, extractionError: "invalid xref" }).classification, "INCONCLUSIVE_DOCUMENT");
 });

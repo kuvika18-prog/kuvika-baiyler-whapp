@@ -1,46 +1,44 @@
 import pdfParse from "pdf-parse";
+import { classifyDocument, type DocumentClassificationResult } from "./classifyDocument.js";
 
+export { classifyDocument } from "./classifyDocument.js";
+export type { DocumentClassification, DocumentMetadata, DocumentClassificationResult } from "./classifyDocument.js";
 export const MAX_RECEIPT_BYTES = 3 * 1024 * 1024;
 
-const BANK_KEYWORDS = [
-  "IBAN", "AO06", "MONTANTE", "KZ", "AKZ", "AOA", "OPERACAO", "TRANSACAO",
-  "EMIS", "MULTICAIXA", "EXPRESS", "BENEFICIARIO", "TELEMOVEL",
-  "TELEFONE", "TRANSFERENCIA", "ORDENANTE", "COMPROVATIVO", "PAGAMENTO",
-  "REFERENCIA", "ID DA TRANSACAO", "NUMERO DA OPERACAO",
-  "BAI", "BFA", "ATLANTICO", "BIC", "SOL", "KEVE", "BPC",
-] as const;
-
-export interface DocumentFilterResult {
-  accepted: boolean;
-  reason: string;
-  text?: string;
+export interface DocumentFilterResult extends DocumentClassificationResult {
+  text: string;
   keywordCount: number;
 }
-
 function normalizeForMatching(value: string): string {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
 }
+const BANK_KEYWORDS = ["IBAN", "AO06", "MONTANTE", "KZ", "AKZ", "AOA", "OPERACAO", "TRANSACAO", "EMIS",
+  "MULTICAIXA", "EXPRESS", "BENEFICIARIO", "TELEMOVEL", "TELEFONE", "TRANSFERENCIA", "ORDENANTE",
+  "COMPROVATIVO", "PAGAMENTO", "REFERENCIA", "BAI", "BFA", "ATLANTICO", "BIC", "BANCO SOL", "STANDARD BANK", "BNI", "KEVE"];
 
 export async function filterBankPdf(buffer: Buffer): Promise<DocumentFilterResult> {
-  if (!buffer.length) return { accepted: false, reason: "Ficheiro vazio.", keywordCount: 0 };
-  if (buffer.length > MAX_RECEIPT_BYTES) return { accepted: false, reason: "Documento acima do limite de 3 MB.", keywordCount: 0 };
-  if (buffer.subarray(0, 5).toString("ascii") !== "%PDF-") return { accepted: false, reason: "Assinatura PDF inválida.", keywordCount: 0 };
+  const empty = (result: DocumentClassificationResult, reason = result.reason): DocumentFilterResult =>
+    ({ ...result, reason, text: "", keywordCount: 0 });
+  if (!buffer.length) return empty(classifyDocument("", { isPdf: true, fileSizeBytes: 0 }));
+  if (buffer.length > MAX_RECEIPT_BYTES) return empty(classifyDocument("", {
+    isPdf: true, extractionError: "PDF exceeds 3 MB processing limit", fileSizeBytes: buffer.length,
+  }), "Documento acima do limite de 3 MB.");
+  if (buffer.subarray(0, 5).toString("ascii") !== "%PDF-") return empty(classifyDocument("", {
+    isPdf: false, corrupted: true, fileSizeBytes: buffer.length,
+  }), "Assinatura PDF inválida.");
 
-  const parsed = await pdfParse(buffer);
-  const extractedText = parsed.text ?? "";
-  const normalizedText = normalizeForMatching(extractedText);
-  const keywordCount = BANK_KEYWORDS.reduce((count, keyword) => {
-    return count + (normalizedText.includes(normalizeForMatching(keyword)) ? 1 : 0);
-  }, 0);
-
-  // Do not discard low-text PDFs here: the forensic structure signal must be
-  // able to persist a specific veto for rasterized/image-only documents.
-  if (extractedText.trim().length < 20) {
-    return { accepted: true, reason: "PDF recebido; camada de texto insuficiente será avaliada pelo motor forense.", text: extractedText, keywordCount };
+  try {
+    const parsed = await pdfParse(buffer);
+    const text = parsed.text ?? "";
+    const result = classifyDocument(text, { isPdf: true, pageCount: parsed.numpages, fileSizeBytes: buffer.length });
+    const normalized = normalizeForMatching(text);
+    const keywordCount = BANK_KEYWORDS.reduce((count, keyword) => count + (normalized.includes(keyword) ? 1 : 0), 0);
+    return { ...result, text, keywordCount };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "PDF extraction failed";
+    const encrypted = /password|encrypted|encryption/i.test(message);
+    return empty(classifyDocument("", {
+      isPdf: true, encrypted, corrupted: !encrypted, extractionError: message, fileSizeBytes: buffer.length,
+    }));
   }
-  if (keywordCount < 3) {
-    return { accepted: false, reason: "Conteúdo bancário insuficiente.", text: extractedText, keywordCount };
-  }
-
-  return { accepted: true, reason: "Documento bancário/EMIS identificado.", text: extractedText, keywordCount };
 }
