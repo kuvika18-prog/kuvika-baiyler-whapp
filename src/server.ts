@@ -4,6 +4,7 @@ import helmet from "helmet";
 import { whatsappApi } from "./routes/api.js";
 import { sessionManager } from "./whatsapp/sessionManager.js";
 import { startReceiptWorker, stopReceiptWorker } from "./queue/receiptQueue.js";
+import { startEmailReceiptWorker, stopEmailReceiptWorker } from "./queue/emailReceiptWorker.js";
 
 const app = express();
 const port = Number(process.env.PORT ?? 8080);
@@ -39,6 +40,7 @@ app.get("/", (_request, response) => {
 app.listen(port, "0.0.0.0", () => {
   console.info(`Kuvika Baileys Engine listening on port ${port}`);
   startReceiptWorker();
+  startEmailReceiptWorker();
   void sessionManager.restoreSessions().catch((error: unknown) => {
     console.error("Falha ao restaurar sessões WhatsApp persistidas:", error);
   });
@@ -47,6 +49,7 @@ app.listen(port, "0.0.0.0", () => {
 async function shutdown(signal: string): Promise<void> {
   console.info(`KUVIKA a encerrar após ${signal}`);
   stopReceiptWorker();
+  stopEmailReceiptWorker();
   await sessionManager.shutdown();
   process.exit(0);
 }
