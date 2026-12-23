@@ -44,7 +44,7 @@ export function classifyDocument(textInput: string, metadata: DocumentMetadata =
     || /\b\d[\d.,\s]*\s?(?:KZ|AKZ|AOA)\b/.test(text);
   const hasDateTime = /\bDATA\b[^\r\n]{0,30}\b\d{2}[/-]\d{2}[/-]\d{4}\b/.test(text)
     || /\b\d{4}-\d{2}-\d{2}\b/.test(text) || /\bDATA\s*(?:E|\/)\s*HORA\b/.test(text);
-  const hasOperationReference = /\b(?:N(?:UMERO|[ºO.]?)\s*(?:DA\s*)?(?:OPERACAO|TRANSACAO)|ID\s*(?:DA\s*)?(?:OPERACAO|TRANSACAO)|REFERENCIA|CODIGO\s*(?:DA\s*)?OPERACAO)\b\s*[:#-]?\s*[A-Z0-9-]{5,}/.test(text)
+  const hasOperationReference = /\b(?:N(?:UMERO|[ºO.]?)\s*(?:(?:DA|DE)\s*)?(?:OPERACAO|TRANSACAO)|ID\s*(?:(?:DA|DE)\s*)?(?:OPERACAO|TRANSACAO)|REFERENCIA|CODIGO\s*(?:(?:DA|DE)\s*)?OPERACAO)\b\s*[:#-]?\s*[A-Z0-9-]{5,}/.test(text)
     || /\b(?:TRX|TXN)[- ]?[A-Z0-9-]{6,}/.test(text);
   const hasMulticaixaDestination = multicaixaAnchor
     && /\b(?:TELEMOVEL|TELEFONE|DESTINATARIO|BENEFICIARIO)\b[^\r\n]{0,35}9\d(?:[\s.-]?\d){7}\b/.test(text);
