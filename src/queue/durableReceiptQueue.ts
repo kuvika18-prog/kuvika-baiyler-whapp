@@ -26,43 +26,71 @@ type ReceiptJob = {
   attempts: number;
 };
 
-export async function enqueueReceipt(buffer: Buffer, context: ReceiptContext, socket: WASocket): Promise<void> {
+export async function enqueueReceipt(buffer: Buffer, context: ReceiptContext, socket: WASocket): Promise<boolean> {
   if (!buffer.length) throw new Error("O comprovativo recebido está vazio.");
+  const triage = await filterBankPdf(buffer);
+  if (triage.classification !== "PAYMENT_PROOF") {
+    const message = triage.classification === "NON_FINANCIAL_DOCUMENT"
+      ? "Este ficheiro não foi identificado como comprovativo bancário. Envie o PDF original emitido pelo banco ou Multicaixa Express."
+      : "Não foi possível ler ou confirmar os dados deste PDF. Envie o PDF original, não protegido e com texto legível, emitido pelo banco ou Multicaixa Express.";
+    await sendHumanizedWhatsAppMessage(socket, context.remoteJid, message);
+    console.info("[KUVIKA-TRIAGE] WhatsApp PDF excluded before quota reservation", {
+      empresaId: context.empresaId, messageId: context.messageId, classification: triage.classification, reason: triage.reason,
+    });
+    return false;
+  }
+
+  const { data: reservationData, error: reservationError } = await supabase.rpc("kuvika_reserve_company_validation", {
+    p_company_id: context.empresaId, p_whatsapp_message_id: context.messageId,
+  });
+  if (reservationError) throw new Error(`Falha ao reservar validação WhatsApp: ${reservationError.message}`);
+  const reservation = reservationData as { allowed?: boolean; reason?: string; warning_85?: boolean };
+  if (!reservation?.allowed) {
+    if (reservation?.reason === "DUPLICATE_MESSAGE") return false;
+    const notice = reservation?.reason === "FREE_CREDITS_EXHAUSTED" || reservation?.reason === "FREE_TRIAL_EXPIRED"
+      ? "A conta Kuvika desta empresa atingiu o limite gratuito. O responsável deve abrir o painel e escolher um plano para continuar a validar comprovativos."
+      : "As validações desta empresa estão temporariamente indisponíveis. Contacte o responsável da empresa para consultar o plano Kuvika.";
+    await sendHumanizedWhatsAppMessage(socket, context.remoteJid, notice);
+    return false;
+  }
+  if (reservation.warning_85) {
+    try {
+      const { data: company } = await supabase.from("companies").select("owner_user_id").eq("id", context.empresaId).maybeSingle();
+      if (company?.owner_user_id) {
+        const { data: owner } = await supabase.from("profiles").select("phone").eq("id", company.owner_user_id).maybeSingle();
+        const digits = String(owner?.phone ?? "").replace(/\\D/g, "");
+        if (digits.length >= 9) await sendHumanizedWhatsAppMessage(socket, digits + "@s.whatsapp.net",
+          "⚠️ Restam apenas 3 validações gratuitas na sua conta Kuvika. Active um plano para não interromper a validação de comprovativos.");
+      }
+    } catch (error) {
+      console.error("[KUVIKA-BILLING] Falha ao notificar gestor sobre créditos", { empresaId: context.empresaId, error });
+    }
+  }
+
   const safeMessageId = context.messageId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120);
   const storagePath = `${context.empresaId}/whatsapp-inbox/${safeMessageId}.pdf`;
-
   const { error: uploadError } = await supabase.storage.from(BUCKET).upload(storagePath, buffer, {
-    contentType: "application/pdf",
-    upsert: true,
-    cacheControl: "3600",
+    contentType: "application/pdf", upsert: true, cacheControl: "3600",
   });
   if (uploadError) throw new Error(`Não foi possível guardar o PDF para processamento: ${uploadError.message}`);
-
   const { data: jobId, error } = await supabase.rpc("enqueue_receipt_processing_job", {
-    p_company_id: context.empresaId,
-    p_message_id: context.messageId,
-    p_remote_jid: context.remoteJid,
-    p_push_name: context.pushName,
-    p_file_name: context.fileName.slice(0, 255),
-    p_received_at: context.receivedAt,
-    p_storage_path: storagePath,
+    p_company_id: context.empresaId, p_message_id: context.messageId, p_remote_jid: context.remoteJid,
+    p_push_name: context.pushName, p_file_name: context.fileName.slice(0, 255),
+    p_received_at: context.receivedAt, p_storage_path: storagePath,
   });
-  if (error || !jobId) {
-    throw new Error(`Não foi possível registar o trabalho documental persistente: ${error?.message ?? "ID ausente"}`);
-  }
-  // A replay after a completed job must not leave a new orphaned inbox object.
+  if (error || !jobId) throw new Error(`Não foi possível registar o trabalho documental persistente: ${error?.message ?? "ID ausente"}`);
   const { data: existingReceipt } = await supabase.from("receipts").select("id")
     .eq("company_id", context.empresaId).eq("whatsapp_message_id", context.messageId).maybeSingle();
   if (existingReceipt?.id) {
     await supabase.storage.from(BUCKET).remove([storagePath]);
-    return;
+    return false;
   }
   activeSockets.set(context.empresaId, socket);
-  console.info("[KUVIKA-QUEUE] Comprovativo aceite na fila persistente", {
+  console.info("[KUVIKA-QUEUE] Comprovativo classificado e reservado para auditoria", {
     empresaId: context.empresaId, messageId: context.messageId, jobId,
   });
+  return true;
 }
-
 async function processJob(job: ReceiptJob): Promise<void> {
   const { data: file, error: downloadError } = await supabase.storage.from(BUCKET).download(job.storage_path);
   if (downloadError || !file) throw new Error(`Falha ao recuperar PDF persistido: ${downloadError?.message ?? "ficheiro ausente"}`);
@@ -77,22 +105,17 @@ async function processJob(job: ReceiptJob): Promise<void> {
   };
 
   const filtered = await filterBankPdf(buffer);
-  if (!filtered.accepted || filtered.text === undefined) {
-    console.info("[KUVIKA-FILTER] Documento descartado antes da auditoria", {
+  if (filtered.classification !== "PAYMENT_PROOF") {
+    await supabase.rpc("kuvika_release_company_validation", {
+      p_company_id: context.empresaId, p_whatsapp_message_id: context.messageId,
+    });
+    console.info("[KUVIKA-TRIAGE] Job reclassificado como não financeiro/inconclusivo; quota libertada", {
       empresaId: context.empresaId, messageId: context.messageId,
-      reason: filtered.reason, keywordCount: filtered.keywordCount,
+      classification: filtered.classification, reason: filtered.reason,
     });
     const socket = activeSockets.get(context.empresaId);
-    if (socket) {
-      await new Promise((resolve) => setTimeout(resolve, 12_000));
-      await sendHumanizedWhatsAppMessage(socket, context.remoteJid, [
-        "⚠️ *Não foi possível validar o comprovativo enviado.*",
-        "",
-        "Olá! O ficheiro enviado não pôde ser aceite pelo nosso sistema de validação documental.",
-        "",
-        "Por favor, envie o *comprovativo original em PDF* exportado diretamente da aplicação *Multicaixa Express* ou do seu *Internet Banking* (sem edições ou capturas de ecrã).",
-      ].join("\n"));
-    }
+    if (socket) await sendHumanizedWhatsAppMessage(socket, context.remoteJid,
+      "Este ficheiro não pôde ser confirmado como comprovativo bancário. Envie o PDF original emitido pelo banco ou Multicaixa Express, com texto legível.");
     return;
   }
 
