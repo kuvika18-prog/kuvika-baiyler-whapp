@@ -89,7 +89,8 @@ export async function handleIncomingMessages(empresaId:string,socket:WASocket,me
   const document=getPdfDocument(message.message);if(!document)continue;
   const declaredSize=Number(document.fileLength??0);
   if(Number.isFinite(declaredSize)&&declaredSize>MAX_RECEIPT_BYTES){
-   console.info("[KUVIKA-FILTER] PDF ignorado pelo tamanho declarado",{empresaId,messageId,declaredSize});continue;
+   console.info("[KUVIKA-FILTER] PDF ignorado pelo tamanho declarado",{empresaId,messageId,declaredSize});
+   await sendHumanizedWhatsAppMessage(socket,remoteJid,"O PDF excede o limite de 3 MB. Envie o comprovativo original em PDF dentro desse limite.");continue;
   }
   try{
    await socket.readMessages([message.key]);
@@ -97,7 +98,8 @@ export async function handleIncomingMessages(empresaId:string,socket:WASocket,me
    const buffer=Buffer.isBuffer(downloaded)?downloaded:Buffer.from(downloaded);
    if(buffer.length>MAX_RECEIPT_BYTES){
     await supabase.rpc("kuvika_release_company_validation",{p_company_id:empresaId,p_whatsapp_message_id:messageId});
-    console.info("[KUVIKA-FILTER] PDF ignorado após download por exceder 3 MB",{empresaId,messageId,size:buffer.length});continue;
+    console.info("[KUVIKA-FILTER] PDF ignorado após download por exceder 3 MB",{empresaId,messageId,size:buffer.length});
+    await sendHumanizedWhatsAppMessage(socket,remoteJid,"O PDF excede o limite de 3 MB. Envie o comprovativo original em PDF dentro desse limite.");continue;
    }
    const context:ReceiptContext={
     empresaId,remoteJid,messageId,pushName:typeof message.pushName==="string"?message.pushName:null,
