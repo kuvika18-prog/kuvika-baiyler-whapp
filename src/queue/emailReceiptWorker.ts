@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { supabase } from "../config/supabase.js";
 import { filterBankPdf } from "../filters/documentFilter.js";
 import { parseAngolaBankReceipt } from "../parsers/angolaBankParser.js";
@@ -43,7 +43,6 @@ function mapAttachmentStatus(status: string): "approved" | "rejected" | "duplica
 
 function emptyMetadataAudit(buffer: Buffer, parsed: ParsedAngolaReceipt, reason: string): AuditResult {
   const now = new Date().toISOString();
-  const { createHash } = require("node:crypto") as typeof import("node:crypto");
   const sha256 = createHash("sha256").update(buffer).digest("hex");
   return {
     status: "rejeitado",
