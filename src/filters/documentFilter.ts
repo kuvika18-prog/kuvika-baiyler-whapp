@@ -63,7 +63,7 @@ export function classifyDocument(textInput: string, metadata: DocumentMetadata =
   if (bankAnchor && coreTransactionFields && destinationEvidence && !commercialDocumentMarker) {
     return { classification: "PAYMENT_PROOF", reason: "Instituição financeira e estrutura mínima de liquidação identificadas.", evidence };
   }
-  if (!bankAnchor || (commercialDocumentMarker && !coreTransactionFields)) {
+  if (commercialDocumentMarker || !bankAnchor) {
     return { classification: "NON_FINANCIAL_DOCUMENT", reason: commercialDocumentMarker
       ? "Documento comercial/administrativo, não identificado como comprovativo de liquidação."
       : "Não foram encontradas âncoras de instituição financeira ou rede de pagamento.", evidence };
