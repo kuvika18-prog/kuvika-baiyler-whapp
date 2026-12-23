@@ -56,7 +56,7 @@ async function processEmailJob(job: EmailReceiptJob): Promise<void> {
   // Triage is deliberately before parse/audit/persist_email_receipt: these outcomes
   // never create a receipts row and never enter the email quota accounting RPC.
   if (filtered.classification === "NON_FINANCIAL_DOCUMENT") {
-    await markAttachment(job, "ignored_non_financial", null, filtered.reason);
+    await markAttachment(job, "ignored_non_financial", null, null);
     console.info("[KUVIKA-EMAIL] Non-financial PDF ignored without receipt/quota", {
       companyId: job.company_id, emailId: job.email_id, attachmentId: job.attachment_id, reason: filtered.reason,
     });
