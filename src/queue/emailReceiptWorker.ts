@@ -261,6 +261,10 @@ async function poll(): Promise<void> {
 }
 
 export function startEmailReceiptWorker(): void {
+  if (process.env.EMAIL_RECEIPT_WORKER_ENABLED !== "true") {
+    console.info("[KUVIKA-EMAIL] Email receipt worker is disabled; set EMAIL_RECEIPT_WORKER_ENABLED=true after the database migration is deployed.");
+    return;
+  }
   if (timer) return;
   timer = setInterval(() => { void poll(); }, POLL_INTERVAL_MS);
   timer.unref?.();
