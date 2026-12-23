@@ -39,7 +39,7 @@ export async function filterBankPdf(buffer: Buffer): Promise<DocumentFilterResul
     return { accepted: true, reason: "PDF recebido; camada de texto insuficiente será avaliada pelo motor forense.", text: extractedText, keywordCount };
   }
   if (keywordCount < 3) {
-    return { accepted: false, reason: "Conteúdo bancário insuficiente.", keywordCount };
+    return { accepted: false, reason: "Conteúdo bancário insuficiente.", text: extractedText, keywordCount };
   }
 
   return { accepted: true, reason: "Documento bancário/EMIS identificado.", text: extractedText, keywordCount };
