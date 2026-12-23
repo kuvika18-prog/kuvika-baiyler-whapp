@@ -91,38 +91,6 @@ export async function handleIncomingMessages(empresaId:string,socket:WASocket,me
   if(Number.isFinite(declaredSize)&&declaredSize>MAX_RECEIPT_BYTES){
    console.info("[KUVIKA-FILTER] PDF ignorado pelo tamanho declarado",{empresaId,messageId,declaredSize});continue;
   }
-  const {data: reservationData,error: reservationError}=await supabase.rpc("kuvika_reserve_company_validation",{
-   p_company_id:empresaId,p_whatsapp_message_id:messageId,
-  });
-  if(reservationError){
-   console.error("[KUVIKA-BILLING] Falha ao verificar créditos antes do PDF",{empresaId,messageId,error:reservationError});
-   await sendHumanizedWhatsAppMessage(socket,remoteJid,"Não foi possível confirmar a disponibilidade de validações da empresa. Tenta novamente mais tarde.");
-   continue;
-  }
-  const reservation=reservationData as {allowed?:boolean;reason?:string;used?:number;limit?:number;warning_85?:boolean};
-  if(!reservation?.allowed){
-   if(reservation?.reason==="DUPLICATE_MESSAGE") continue;
-   const notice=reservation?.reason==="FREE_CREDITS_EXHAUSTED"||reservation?.reason==="FREE_TRIAL_EXPIRED"
-    ?"A conta Kuvika desta empresa atingiu o limite gratuito. O responsável deve abrir o painel e escolher um plano para continuar a validar comprovativos."
-    :"As validações desta empresa estão temporariamente indisponíveis. Contacte o responsável da empresa para consultar o plano Kuvika.";
-   await sendHumanizedWhatsAppMessage(socket,remoteJid,notice);
-   continue;
-  }
-  if(reservation.warning_85){
-   try{
-    const {data: company}=await supabase.from("companies").select("owner_user_id").eq("id",empresaId).maybeSingle();
-    if(company?.owner_user_id){
-     const {data: owner}=await supabase.from("profiles").select("phone").eq("id",company.owner_user_id).maybeSingle();
-     const digits=String(owner?.phone??"").replace(/\\D/g,"");
-     if(digits.length>=9){
-      const ownerJid=digits+"@s.whatsapp.net";
-      await sendHumanizedWhatsAppMessage(socket,ownerJid,"⚠️ Restam apenas 3 validações gratuitas na sua conta Kuvika. Ative o Plano Básico (9.000 Kz/mês) para não interromper a proteção contra comprovativos falsos.");
-     }
-    }
-   }catch(notificationError){
-    console.error("[KUVIKA-BILLING] Falha ao notificar o gestor sobre os créditos gratuitos",{empresaId,error:notificationError});
-   }
-  }
   try{
    await socket.readMessages([message.key]);
    const downloaded=await downloadMediaMessage(message,"buffer",{});
@@ -136,7 +104,8 @@ export async function handleIncomingMessages(empresaId:string,socket:WASocket,me
     fileName:typeof document.fileName==="string"?document.fileName:"comprovativo.pdf",receivedAt:new Date().toISOString(),
    };
    console.info("[KUVIKA-PDF] PDF descarregado e encaminhado para fila",{empresaId,messageId,size:buffer.length});
-   void enqueueReceipt(buffer,context,socket).then(async()=>{
+   void enqueueReceipt(buffer,context,socket).then(async(queued)=>{
+    if(!queued)return;
     await sendHumanizedWhatsAppMessage(socket,remoteJid,"Recebemos o teu comprovativo PDF. O documento foi guardado e está em processamento. Esta mensagem ainda não confirma a entrada do pagamento.");
    }).catch(async error=>{
     await supabase.rpc("kuvika_release_company_validation",{p_company_id:empresaId,p_whatsapp_message_id:messageId});
