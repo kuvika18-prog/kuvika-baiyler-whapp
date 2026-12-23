@@ -83,6 +83,9 @@ export async function enqueueReceipt(buffer: Buffer, context: ReceiptContext, so
     .eq("company_id", context.empresaId).eq("whatsapp_message_id", context.messageId).maybeSingle();
   if (existingReceipt?.id) {
     await supabase.storage.from(BUCKET).remove([storagePath]);
+    await supabase.rpc("kuvika_release_company_validation", {
+      p_company_id: context.empresaId, p_whatsapp_message_id: context.messageId,
+    });
     return false;
   }
   activeSockets.set(context.empresaId, socket);
