@@ -55,9 +55,8 @@ export function classifyDocument(extractedText: string, metadata: DocumentMetada
   const hasAngolaIban = /\bAO06(?:[\s.-]?\d){21}\b/.test(text);
   const hasAmount = /\b(MONTANTE|VALOR\s+(?:DA\s+)?TRANSFERENCIA|VALOR\s+PAGO|TOTAL\s+TRANSFERIDO)\b[^\r\n]{0,35}\d[\d.,\s]*(?:KZ|AKZ|AOA)?/.test(text)
     || /\b\d[\d.,\s]*\s?(?:KZ|AKZ|AOA)\b/.test(text);
-  const hasDateTime = /\bDATA\b[^\r\n]{0,30}\b\d{2}[/-]\d{2}[/-]\d{4}\b/.test(text)
-    || /\b\d{4}-\d{2}-\d{2}\b/.test(text)
-    || /\bDATA\s*(?:E|\/)\s*HORA\b/.test(text);
+  const hasDateTime = /\bDATA\b[^\r\n]{0,30}\b\d{2}[/-]\d{2}[/-]\d{4}\s+\d{2}:\d{2}(?::\d{2})?\b/.test(text)
+    || /\b\d{4}-\d{2}-\d{2}[ T]+\d{2}:\d{2}(?::\d{2})?\b/.test(text);
   const hasOperationReference = /\b(?:N(?:UMERO|[ºO.]?)\s*(?:(?:DA|DE)\s*)?(?:OPERACAO|TRANSACAO)|ID\s*(?:(?:DA|DE)\s*)?(?:OPERACAO|TRANSACAO)|REFERENCIA|CODIGO\s*(?:(?:DA|DE)\s*)?OPERACAO)\b\s*[:#-]?\s*[A-Z0-9-]{5,}/.test(text)
     || /\b(?:TRX|TXN)[- ]?[A-Z0-9-]{6,}/.test(text);
   const hasMulticaixaDestination = multicaixaAnchor
