@@ -52,6 +52,7 @@ export async function persistReceipt(
   if (existing?.id) return { id: String(existing.id), duplicate: false, duplicateReference: null };
 
   const reference = audit.parsed.reference?.trim() || null;
+  let duplicateMatch: { id: string; reference: string | null; reason: "sha256" | "bank_reference" } | null = null;
   if (audit.sha256) {
     const { data: duplicateByHash, error: hashLookupError } = await supabase.from("receipts")
       .select("id,reference")
@@ -62,11 +63,11 @@ export async function persistReceipt(
       .maybeSingle();
     if (hashLookupError) throw new Error(`Falha ao verificar duplicidade documental: ${hashLookupError.message}`);
     if (duplicateByHash?.id) {
-      return { id: String(duplicateByHash.id), duplicate: true, duplicateReference: duplicateByHash.reference ?? reference };
+      duplicateMatch = { id: String(duplicateByHash.id), reference: duplicateByHash.reference ?? null, reason: "sha256" };
     }
   }
 
-  if (reference) {
+  if (!duplicateMatch && reference) {
     const { data: duplicateByReference, error: referenceLookupError } = await supabase.from("receipts")
       .select("id,reference")
       .eq("company_id", context.empresaId)
@@ -75,9 +76,11 @@ export async function persistReceipt(
       .maybeSingle();
     if (referenceLookupError) throw new Error(`Falha ao verificar referência bancária duplicada: ${referenceLookupError.message}`);
     if (duplicateByReference?.id) {
-      return { id: String(duplicateByReference.id), duplicate: true, duplicateReference: duplicateByReference.reference ?? reference };
+      duplicateMatch = { id: String(duplicateByReference.id), reference: duplicateByReference.reference ?? reference, reason: "bank_reference" };
     }
   }
+  const isDuplicate = duplicateMatch !== null;
+  const duplicateReference = duplicateMatch?.reference ?? reference;
 
   const safeMessageId = context.messageId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120);
   const path = `${context.empresaId}/whatsapp/${safeMessageId}.pdf`;
@@ -89,9 +92,10 @@ export async function persistReceipt(
   }
 
   const isForBankVerification = audit.status === "verificacao_bancaria";
-  const dbStatus = audit.status === "aprovado" ? "confirmado"
-    : audit.status === "fraude" ? "fraude" : audit.status === "rejeitado" ? "rejeitado"
-      : isForBankVerification ? "em_analise" : "suspeito";
+  const dbStatus = isDuplicate ? "duplicate"
+    : audit.status === "aprovado" ? "confirmado"
+      : audit.status === "fraude" ? "fraude" : audit.status === "rejeitado" ? "rejeitado"
+        : isForBankVerification ? "em_analise" : "suspeito";
   const compensation = compensationDecision(audit);
   const { data, error } = await supabase.from("receipts").insert({
     company_id: context.empresaId,
@@ -105,14 +109,14 @@ export async function persistReceipt(
     estimated_settlement_from: compensation.from,
     estimated_settlement_until: compensation.until,
     payment_method: audit.parsed.paymentMethod,
-    reference: audit.parsed.reference,
+    reference: isDuplicate ? null : audit.parsed.reference,
     amount: audit.parsed.amount,
     currency_code: "AOA",
     transaction_at: audit.parsed.transactionAt,
     received_at: context.receivedAt,
-    verified_at: audit.status === "aprovado" ? audit.certificate.checked_at : null,
+    verified_at: !isDuplicate && audit.status === "aprovado" ? audit.certificate.checked_at : null,
     status: dbStatus,
-    reconciliation_status: audit.status === "aprovado" || isForBankVerification ? "awaiting_statement" : "por_conciliar",
+    reconciliation_status: !isDuplicate && (audit.status === "aprovado" || isForBankVerification) ? "awaiting_statement" : "por_conciliar",
     file_path: path,
     file_name: context.fileName.slice(0, 255),
     mime_type: "application/pdf",
@@ -122,8 +126,14 @@ export async function persistReceipt(
     sinais_auditoria: audit.certificate.signals,
     template_banco: audit.parsed.bankCode,
     feedback_humano: null,
-    auto_approved: audit.status === "aprovado",
+    auto_approved: !isDuplicate && audit.status === "aprovado",
     metadata_analysis: {
+      ...(isDuplicate ? {
+        duplicate_detected: true,
+        duplicate_reference: duplicateReference,
+        duplicate_of_receipt_id: duplicateMatch?.id ?? null,
+        duplicate_reason: duplicateMatch?.reason ?? "unknown",
+      } : {}),
       producer: audit.metadata.producer,
       creator: audit.metadata.creator,
       author: audit.metadata.author,
@@ -186,19 +196,22 @@ export async function persistReceipt(
     throw new Error(`Falha ao registar comprovativo no Supabase: ${error.message}`);
   }
 
-  const eventType = audit.status === "aprovado" ? "receipt_approved"
-    : audit.status === "fraude" ? "receipt_fraud_detected"
-      : audit.status === "rejeitado" ? "receipt_rejected"
-      : isForBankVerification ? "receipt_verification_pending"
-        : audit.status === "revisao_manual" || audit.status === "talao_antigo"
-          ? "receipt_review_required" : "receipt_received";
+  const eventType = isDuplicate ? "receipt_duplicate"
+    : audit.status === "aprovado" ? "receipt_approved"
+      : audit.status === "fraude" ? "receipt_fraud_detected"
+        : audit.status === "rejeitado" ? "receipt_rejected"
+          : isForBankVerification ? "receipt_verification_pending"
+            : audit.status === "revisao_manual" || audit.status === "talao_antigo"
+              ? "receipt_review_required" : "receipt_received";
   const { error: activityError } = await supabase.from("audit_logs").insert({
     company_id: context.empresaId,
     event_type: eventType,
     entity_type: "receipt",
     entity_id: data.id,
-    description: audit.status === "aprovado"
-      ? compensation.status === "pending_compensation"
+    description: isDuplicate
+      ? "Novo PDF analisado pelo motor forense e identificado como duplicado; o documento original foi preservado sem criar um segundo pagamento."
+      : audit.status === "aprovado"
+        ? compensation.status === "pending_compensation"
         ? "Autenticidade documental confirmada. Transferência interbancária aguarda compensação estimada; conciliação com extracto permanece independente."
         : "Comprovativo confirmado após validação documental; conciliação com extracto permanece independente."
       : isForBankVerification
@@ -210,12 +223,22 @@ export async function persistReceipt(
               ? "Comprovativo rejeitado automaticamente: Comprovativo emitido há mais de 48 horas."
               : `Comprovativo rejeitado automaticamente: score forense ${audit.score}/100, abaixo do mínimo de 100/100.`
             : "Comprovativo recebido e encaminhado para revisão técnica.",
-    metadata: { receipt_id: data.id, score: audit.score, status: audit.status, compensation_status: compensation.status },
+    metadata: {
+      receipt_id: data.id, score: audit.score, status: isDuplicate ? "duplicate" : audit.status,
+      forensic_status: audit.status, compensation_status: compensation.status,
+      ...(isDuplicate ? {
+        source: "whatsapp",
+        whatsapp_message_id: context.messageId,
+        duplicate_reference: duplicateReference,
+        duplicate_of_receipt_id: duplicateMatch?.id ?? null,
+        duplicate_reason: duplicateMatch?.reason ?? "unknown",
+      } : {}),
+    },
   });
   if (activityError) {
     console.error("[KUVIKA-AUDIT-LOG] Não foi possível registar a actividade do comprovativo", {
       empresaId: context.empresaId, receiptId: data.id, error: activityError,
     });
   }
-  return { id: String(data.id), duplicate: false, duplicateReference: null };
+  return { id: String(data.id), duplicate: isDuplicate, duplicateReference: isDuplicate ? duplicateReference : null };
 }
