@@ -69,6 +69,17 @@ class SessionManager {
     if (error) throw new Error(`Falha ao localizar sessões WhatsApp persistidas: ${error.message}`);
 
     for (const row of data ?? []) {
+      // A voluntary disconnect is persistent across worker restarts/deploys.
+      const { data: connectionState, error: connectionStateError } = await supabase
+        .from("whatsapp_connections")
+        .select("requested_action")
+        .eq("company_id", row.company_id)
+        .maybeSingle();
+      if (connectionStateError) throw new Error(`Falha ao consultar intenção WhatsApp de ${row.company_id}: ${connectionStateError.message}`);
+      if (connectionState?.requested_action === "disconnect") {
+        logger.info({ companyId: row.company_id }, "Restauro automático ignorado: desconexão manual solicitada");
+        continue;
+      }
       try {
         await this.connect(row.company_id);
         logger.info({ companyId: row.company_id }, "Sessão WhatsApp restaurada");
@@ -143,6 +154,14 @@ class SessionManager {
   }
 
   private async startSession(empresaId: string): Promise<SessionSnapshot> {
+    // An explicit connect/reconnect request re-enables restoration for this tenant.
+    await supabase.from("whatsapp_connections").upsert({
+      company_id: empresaId,
+      requested_action: "connect",
+      action_requested_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    }, { onConflict: "company_id" }).throwOnError();
+
     // Nunca deixar dois sockets vivos para a mesma empresa.
     const previous = this.sessions.get(empresaId);
     if (previous) {
@@ -509,6 +528,8 @@ class SessionManager {
 
       await supabase.from("whatsapp_connections").upsert({
         company_id: empresaId,
+        requested_action: "disconnect",
+        action_requested_at: new Date().toISOString(),
         status: "desconectado",
         qr_code_data: null,
         pairing_code: null,
