@@ -132,13 +132,13 @@ class SessionManager {
     }
   }
 
-  async connect(empresaId: string, explicitRequest = true): Promise<SessionSnapshot> {
+  async connect(empresaId: string, explicitRequest = true, requestedAction: "connect_qr" | "connect_pairing_code" | "reconnect" = "connect_qr"): Promise<SessionSnapshot> {
     this.assertEmpresaId(empresaId);
 
     if (explicitRequest) {
       await supabase.from("whatsapp_connections").upsert({
         company_id: empresaId,
-        requested_action: "connect",
+        requested_action: requestedAction,
         action_requested_at: new Date().toISOString(),
         updated_at: new Date().toISOString(),
       }, { onConflict: "company_id" }).throwOnError();
@@ -476,7 +476,7 @@ class SessionManager {
       throw new Error("Número inválido. Use indicativo internacional e apenas dígitos.");
     }
 
-    await this.connect(empresaId);
+    await this.connect(empresaId, true, "connect_pairing_code");
     let managed = this.sessions.get(empresaId);
     if (!managed) throw new Error("A sessão WhatsApp não foi inicializada.");
     if (managed.restarting && managed.restartPromise) {
