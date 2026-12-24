@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { WASocket } from "@whiskeysockets/baileys";
 import { supabase } from "../config/supabase.js";
-import { filterBankPdf } from "../filters/documentFilter.js";
+import { filterBankPdf, shouldRouteToForensics } from "../filters/documentFilter.js";
 import { parseAngolaBankReceipt } from "../parsers/angolaBankParser.js";
 import { auditReceipt } from "../parsers/fraudDetector.js";
 import { persistReceipt } from "../services/supabaseService.js";
@@ -29,7 +29,7 @@ type ReceiptJob = {
 export async function enqueueReceipt(buffer: Buffer, context: ReceiptContext, socket: WASocket): Promise<boolean> {
   if (!buffer.length) throw new Error("O comprovativo recebido está vazio.");
   const triage = await filterBankPdf(buffer);
-  if (triage.classification !== "PAYMENT_PROOF") {
+  if (!shouldRouteToForensics(triage)) {
     const message = triage.classification === "NON_FINANCIAL_DOCUMENT"
       ? "Este ficheiro não foi identificado como comprovativo bancário. Envie o PDF original emitido pelo banco ou Multicaixa Express."
       : "Não foi possível ler ou confirmar os dados deste PDF. Envie o PDF original, não protegido e com texto legível, emitido pelo banco ou Multicaixa Express.";
@@ -108,7 +108,7 @@ async function processJob(job: ReceiptJob): Promise<void> {
   };
 
   const filtered = await filterBankPdf(buffer);
-  if (filtered.classification !== "PAYMENT_PROOF") {
+  if (!shouldRouteToForensics(filtered)) {
     await supabase.rpc("kuvika_release_company_validation", {
       p_company_id: context.empresaId, p_whatsapp_message_id: context.messageId,
     });
