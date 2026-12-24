@@ -278,7 +278,7 @@ router.post("/admin/whatsapp/:companyId/:action", async (req: AuthenticatedReque
     }
 
     if (action === "reconnect") {
-      const snapshot = await sessionManager.connect(companyId);
+      const snapshot = await sessionManager.connect(companyId, true, "reconnect");
       return res.status(202).json(snapshot);
     }
     if (action === "reset") {
