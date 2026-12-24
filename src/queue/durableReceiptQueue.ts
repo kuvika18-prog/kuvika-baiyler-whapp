@@ -150,27 +150,10 @@ async function processJob(job: ReceiptJob): Promise<void> {
     await sendHumanizedWhatsAppMessage(
       socket,
       context.remoteJid,
-      "⚠️ Este comprovativo já foi recebido anteriormente. Não foi criado um novo registo de pagamento nem consumida uma validação adicional." +
-        (persisted.duplicateReference ? ` Referência: ${persisted.duplicateReference}.` : ""),
+      "⚠️ A análise documental foi concluída. Este PDF foi identificado como duplicado de um movimento já registado. Não foi criado um segundo pagamento nem consumida uma validação adicional." +
+        (persisted.duplicateReference ? ` Referência: ${persisted.duplicateReference}.` : "") +
+        " O resultado desta análise ficou guardado no painel Kuvika.",
     );
-
-    const { error: duplicateLogError } = await supabase.from("audit_logs").insert({
-      company_id: context.empresaId,
-      event_type: "receipt_duplicate",
-      entity_type: "receipt",
-      entity_id: persisted.id,
-      description: "Novo comprovativo recebido por WhatsApp identificado como duplicado; a validação foi libertada.",
-      metadata: {
-        source: "whatsapp",
-        whatsapp_message_id: context.messageId,
-        duplicate_reference: persisted.duplicateReference,
-      },
-    });
-    if (duplicateLogError) {
-      console.error("[KUVIKA-AUDIT-LOG] Não foi possível registar o evento de duplicidade WhatsApp", {
-        empresaId: context.empresaId, receiptId: persisted.id, error: duplicateLogError,
-      });
-    }
     return;
   }
 
