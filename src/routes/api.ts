@@ -116,8 +116,34 @@ async function authorizeCompany(userId: string, companyId: string): Promise<{ ro
 }
 
 async function requireWhatsAppManager(userId: string, companyId: string): Promise<boolean> {
-  const membership = await authorizeCompany(userId, companyId);
-  return membership?.role === "owner" || membership?.role === "manager";
+  // WhatsApp administration is a company-management permission, not an
+  // accountant-client relationship. Never query accountant_clients here.
+  const { data: ownedCompany, error: ownerError } = await supabase
+    .from("companies")
+    .select("id")
+    .eq("id", companyId)
+    .eq("owner_user_id", userId)
+    .maybeSingle();
+  if (ownerError) {
+    logger.error({ error: errorDetails(ownerError), userId, companyId }, "Falha ao validar proprietário para gestão WhatsApp");
+    throw new Error("Não foi possível validar o acesso de gestão WhatsApp.");
+  }
+  if (ownedCompany) return true;
+
+  const { data: membership, error: membershipError } = await supabase
+    .from("company_members")
+    .select("role")
+    .eq("user_id", userId)
+    .eq("company_id", companyId)
+    .eq("link_status", "ativo")
+    .in("role", ["owner", "manager"])
+    .limit(1)
+    .maybeSingle();
+  if (membershipError) {
+    logger.error({ error: errorDetails(membershipError), userId, companyId }, "Falha ao validar membro gestor para WhatsApp");
+    throw new Error("Não foi possível validar o acesso de gestão WhatsApp.");
+  }
+  return Boolean(membership);
 }
 
 
@@ -269,16 +295,10 @@ router.post("/admin/whatsapp/:companyId/:action", async (req: AuthenticatedReque
 router.get("/whatsapp/:companyId/status", async (req: AuthenticatedRequest, res) => {
   const companyId = String(req.params.companyId);
   try {
-    const membership = await authorizeCompany(req.authUserId!, companyId);
-    if (!membership) {
-      return res.status(403).json({ error: "A conta autenticada não tem uma associação ativa a esta empresa." });
+    if (!await requireWhatsAppManager(req.authUserId!, companyId)) {
+      return res.status(403).json({ error: "A conta autenticada não tem permissões de gestão WhatsApp nesta empresa." });
     }
     const snapshot = await sessionManager.getStatus(companyId);
-    // QR and pairing codes are bearer credentials: only the company owner may view them.
-    if (!["owner", "manager"].includes(membership.role)) {
-      snapshot.qrCodeDataUrl = null;
-      snapshot.pairingCode = null;
-    }
     return res.json(snapshot);
   } catch (error) {
     logger.error({ error: errorDetails(error), companyId, userId: req.authUserId }, "Falha ao consultar sessão WhatsApp");
