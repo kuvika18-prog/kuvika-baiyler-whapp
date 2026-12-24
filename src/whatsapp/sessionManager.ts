@@ -50,6 +50,8 @@ type ManagedSession = {
   pendingCredsSave: Promise<void>;
   fencingToken: number;
   leaseTimer: NodeJS.Timeout;
+  reconnectTimer: NodeJS.Timeout | null;
+  reconnectAttempts: number;
 };
 
 const logger = pino({ level: process.env.LOG_LEVEL ?? "info" });
@@ -145,6 +147,7 @@ class SessionManager {
     const previous = this.sessions.get(empresaId);
     if (previous) {
       clearInterval(previous.leaseTimer);
+      if (previous.reconnectTimer) clearTimeout(previous.reconnectTimer);
       previous.intentionalClose = true;
       this.sessions.delete(empresaId);
       try { previous.socket.end(undefined); } catch (error) {
@@ -194,6 +197,8 @@ class SessionManager {
       restartPromise: null,
       pendingCredsSave: Promise.resolve(),
       fencingToken,
+      reconnectTimer: null,
+      reconnectAttempts: 0,
       leaseTimer: setInterval(() => {
         void renewSessionLease(empresaId, fencingToken).then((owned) => {
           if (owned || this.sessions.get(empresaId) !== managed) return;
@@ -264,6 +269,9 @@ class SessionManager {
         managed.qrCodeDataUrl = null;
         managed.pairingCode = null;
         managed.lastError = null;
+        managed.reconnectAttempts = 0;
+        if (managed.reconnectTimer) clearTimeout(managed.reconnectTimer);
+        managed.reconnectTimer = null;
         managed.registered = true;
         void auth.saveCreds().then(() => this.persistStatus(empresaId, managed)).catch((error: unknown) => {
           logger.error({ empresaId, error }, "Falha ao finalizar persistência da sessão conectada");
@@ -320,6 +328,13 @@ class SessionManager {
         void this.persistStatus(empresaId, managed).catch((error: unknown) => {
           logger.error({ empresaId, error }, "Falha ao persistir encerramento da sessão");
         });
+
+        // A perda transitória de rede/servidor não deve exigir novo QR.
+        // Só logout/revogação explícita (loggedOut/403) limpa credenciais e
+        // deixa a sessão à espera de novo emparelhamento.
+        if (statusCode !== DisconnectReason.loggedOut && statusCode !== 403) {
+          this.scheduleReconnect(empresaId, managed);
+        }
         return;
       }
 
@@ -354,6 +369,32 @@ class SessionManager {
     } finally {
       if (this.startLocks.get(empresaId) === restart) this.startLocks.delete(empresaId);
     }
+  }
+
+  private scheduleReconnect(empresaId: string, managed: ManagedSession): void {
+    if (managed.intentionalClose || this.sessions.get(empresaId) !== managed) return;
+    if (managed.reconnectTimer) clearTimeout(managed.reconnectTimer);
+    managed.reconnectAttempts += 1;
+    const delayMs = Math.min(60_000, 2_000 * 2 ** Math.min(managed.reconnectAttempts - 1, 5));
+    managed.status = "conectando";
+    managed.reconnectTimer = setTimeout(() => {
+      managed.reconnectTimer = null;
+      if (managed.intentionalClose || this.sessions.get(empresaId) !== managed) return;
+      void this.connect(empresaId).then(() => {
+        logger.info({ empresaId, attempt: managed.reconnectAttempts }, "Reconexão WhatsApp automática iniciada");
+      }).catch((error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        logger.error({ empresaId, attempt: managed.reconnectAttempts, error: message }, "Reconexão WhatsApp automática falhou");
+        if (this.sessions.get(empresaId) === managed && !managed.intentionalClose) {
+          managed.status = "erro";
+          managed.lastError = message.slice(0, 400);
+          void this.persistStatus(empresaId, managed).catch(() => undefined);
+          this.scheduleReconnect(empresaId, managed);
+        }
+      });
+    }, delayMs);
+    managed.reconnectTimer.unref?.();
+    logger.warn({ empresaId, attempt: managed.reconnectAttempts, retryInMs: delayMs }, "Sessão WhatsApp será reconectada automaticamente");
   }
 
   private waitForConnectionReady(managed: ManagedSession, timeoutMs: number): Promise<void> {
@@ -452,6 +493,7 @@ class SessionManager {
     try {
       if (managed) {
         clearInterval(managed.leaseTimer);
+        if (managed.reconnectTimer) clearTimeout(managed.reconnectTimer);
         managed.intentionalClose = true;
         this.sessions.delete(empresaId);
         try { managed.socket.end(undefined); } catch { /* já encerrado */ }
@@ -485,6 +527,7 @@ class SessionManager {
     const entries = [...this.sessions.entries()];
     await Promise.allSettled(entries.map(async ([companyId, managed]) => {
       clearInterval(managed.leaseTimer);
+      if (managed.reconnectTimer) clearTimeout(managed.reconnectTimer);
       managed.intentionalClose = true;
       this.sessions.delete(companyId);
       try {
