@@ -11,6 +11,15 @@ import type { ReceiptContext } from "../types/receipt.js";
 const BUCKET = "kuvika-receipts";
 const WORKER_ID = `receipt-worker-${process.env.RAILWAY_REPLICA_ID ?? process.env.HOSTNAME ?? "local"}-${randomUUID()}`;
 const activeSockets = new Map<string, WASocket>();
+
+export function registerReceiptSocket(companyId: string, socket: WASocket): void {
+  activeSockets.set(companyId, socket);
+}
+
+export function unregisterReceiptSocket(companyId: string, socket: WASocket): void {
+  if (activeSockets.get(companyId) === socket) activeSockets.delete(companyId);
+}
+
 let workerTimer: NodeJS.Timeout | null = null;
 let workerRunning = false;
 
@@ -88,7 +97,7 @@ export async function enqueueReceipt(buffer: Buffer, context: ReceiptContext, so
     });
     return false;
   }
-  activeSockets.set(context.empresaId, socket);
+  registerReceiptSocket(context.empresaId, socket);
   console.info("[KUVIKA-QUEUE] Comprovativo classificado e reservado para auditoria", {
     empresaId: context.empresaId, messageId: context.messageId, jobId,
   });

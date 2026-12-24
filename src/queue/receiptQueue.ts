@@ -1,1 +1,7 @@
-export { enqueueReceipt, startReceiptWorker, stopReceiptWorker } from "./durableReceiptQueue.js";
+export {
+  enqueueReceipt,
+  registerReceiptSocket,
+  unregisterReceiptSocket,
+  startReceiptWorker,
+  stopReceiptWorker,
+} from "./durableReceiptQueue.js";
