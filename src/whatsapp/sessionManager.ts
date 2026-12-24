@@ -12,6 +12,7 @@ import QRCode from "qrcode";
 import { supabase } from "../config/supabase.js";
 import { useSupabaseAuthState } from "./supabaseAuth.js";
 import { handleIncomingMessages } from "./messageHandler.js";
+import { registerReceiptSocket, unregisterReceiptSocket } from "../queue/receiptQueue.js";
 import { acquireSessionLease, renewSessionLease, releaseSessionLease } from "./sessionLease.js";
 
 const makeWASocket = baileys.default;
@@ -175,6 +176,7 @@ class SessionManager {
     // Nunca deixar dois sockets vivos para a mesma empresa.
     const previous = this.sessions.get(empresaId);
     if (previous) {
+      unregisterReceiptSocket(empresaId, previous.socket);
       clearInterval(previous.leaseTimer);
       if (previous.reconnectTimer) clearTimeout(previous.reconnectTimer);
       previous.intentionalClose = true;
@@ -245,6 +247,7 @@ class SessionManager {
       leaseTimer: setInterval(() => {
         void renewSessionLease(empresaId, fencingToken).then((owned) => {
           if (owned || this.sessions.get(empresaId) !== managed) return;
+          unregisterReceiptSocket(empresaId, managed.socket);
           clearInterval(managed.leaseTimer);
           managed.intentionalClose = true;
           this.sessions.delete(empresaId);
@@ -253,6 +256,7 @@ class SessionManager {
         }).catch((error: unknown) => {
           // Fail closed: without confirmation of the lease, this process must not keep the socket.
           if (this.sessions.get(empresaId) === managed) {
+            unregisterReceiptSocket(empresaId, managed.socket);
             clearInterval(managed.leaseTimer);
             managed.intentionalClose = true;
             this.sessions.delete(empresaId);
@@ -307,6 +311,7 @@ class SessionManager {
       }
 
       if (update.connection === "open") {
+        registerReceiptSocket(empresaId, socket);
         managed.status = "conectado";
         managed.phoneNumber = socket.user?.id?.split(":")[0] ?? null;
         managed.qrCodeDataUrl = null;
@@ -323,6 +328,7 @@ class SessionManager {
       }
 
       if (update.connection === "close") {
+        unregisterReceiptSocket(empresaId, socket);
         const disconnectError = update.lastDisconnect?.error as
           | { message?: string; output?: { statusCode?: number; payload?: { message?: string } } }
           | undefined;
@@ -398,6 +404,7 @@ class SessionManager {
     await managed.auth.saveCreds();
 
     if (this.sessions.get(empresaId) !== managed) return;
+    unregisterReceiptSocket(empresaId, managed.socket);
     clearInterval(managed.leaseTimer);
     managed.intentionalClose = true;
     this.sessions.delete(empresaId);
@@ -536,6 +543,7 @@ class SessionManager {
     const fencingToken = managed?.fencingToken ?? await acquireSessionLease(empresaId);
     try {
       if (managed) {
+        unregisterReceiptSocket(empresaId, managed.socket);
         clearInterval(managed.leaseTimer);
         if (managed.reconnectTimer) clearTimeout(managed.reconnectTimer);
         managed.intentionalClose = true;
@@ -572,6 +580,7 @@ class SessionManager {
     // restoreSessions() no processo seguinte.
     const entries = [...this.sessions.entries()];
     await Promise.allSettled(entries.map(async ([companyId, managed]) => {
+      unregisterReceiptSocket(companyId, managed.socket);
       clearInterval(managed.leaseTimer);
       if (managed.reconnectTimer) clearTimeout(managed.reconnectTimer);
       managed.intentionalClose = true;
