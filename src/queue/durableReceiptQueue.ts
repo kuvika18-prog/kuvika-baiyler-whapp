@@ -124,16 +124,53 @@ async function processJob(job: ReceiptJob): Promise<void> {
 
   const parsed = parseAngolaBankReceipt(filtered.text);
   const audit = await auditReceipt(buffer, filtered.text, context.empresaId, parsed);
-  const receiptId = await persistReceipt(buffer, context, audit, filtered.keywordCount);
-  console.info("[KUVIKA-RECEIPT] Auditoria persistida", {
-    empresaId: context.empresaId, receiptId, messageId: context.messageId,
-    status: audit.status, score: audit.score,
-  });
+  const persisted = await persistReceipt(buffer, context, audit, filtered.keywordCount);
 
   const socket = activeSockets.get(context.empresaId);
   if (!socket) {
     throw new Error("Sessão WhatsApp indisponível para enviar a decisão final ao cliente.");
   }
+
+  if (persisted.duplicate) {
+    const { error: releaseError } = await supabase.rpc("kuvika_release_company_validation", {
+      p_company_id: context.empresaId,
+      p_whatsapp_message_id: context.messageId,
+    });
+    if (releaseError) throw new Error(`Falha ao libertar quota de comprovativo duplicado: ${releaseError.message}`);
+
+    await sendHumanizedWhatsAppMessage(
+      socket,
+      context.remoteJid,
+      "⚠️ Este comprovativo já foi recebido anteriormente. Não foi criado um novo registo de pagamento nem consumida uma validação adicional." +
+        (persisted.duplicateReference ? ` Referência: ${persisted.duplicateReference}.` : ""),
+    );
+
+    const { error: duplicateLogError } = await supabase.from("audit_logs").insert({
+      company_id: context.empresaId,
+      event_type: "receipt_duplicate",
+      entity_type: "receipt",
+      entity_id: persisted.id,
+      description: "Novo comprovativo recebido por WhatsApp identificado como duplicado; a validação foi libertada.",
+      metadata: {
+        source: "whatsapp",
+        whatsapp_message_id: context.messageId,
+        duplicate_reference: persisted.duplicateReference,
+      },
+    });
+    if (duplicateLogError) {
+      console.error("[KUVIKA-AUDIT-LOG] Não foi possível registar o evento de duplicidade WhatsApp", {
+        empresaId: context.empresaId, receiptId: persisted.id, error: duplicateLogError,
+      });
+    }
+    return;
+  }
+
+  const receiptId = persisted.id;
+  console.info("[KUVIKA-RECEIPT] Auditoria persistida", {
+    empresaId: context.empresaId, receiptId, messageId: context.messageId,
+    status: audit.status, score: audit.score,
+  });
+
   // Let delivery errors bubble to the durable queue so the job is retried.
   await sendReceiptReply(socket, context, audit);
   const { error: replyStatusError } = await supabase.from("receipts").update({
