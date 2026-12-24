@@ -44,12 +44,21 @@ export async function persistReceipt(
   keywordCount: number,
 ): Promise<{ id: string; duplicate: boolean; duplicateReference: string | null }> {
   const { data: existing, error: lookupError } = await supabase.from("receipts")
-    .select("id")
+    .select("id,status,metadata_analysis")
     .eq("company_id", context.empresaId)
     .eq("whatsapp_message_id", context.messageId)
     .maybeSingle();
   if (lookupError) throw new Error(`Falha ao verificar idempotência do comprovativo: ${lookupError.message}`);
-  if (existing?.id) return { id: String(existing.id), duplicate: false, duplicateReference: null };
+  if (existing?.id) {
+    const existingMetadata = existing.metadata_analysis && typeof existing.metadata_analysis === "object"
+      ? existing.metadata_analysis as Record<string, unknown> : {};
+    return {
+      id: String(existing.id),
+      duplicate: existing.status === "duplicate",
+      duplicateReference: typeof existingMetadata.duplicate_reference === "string"
+        ? existingMetadata.duplicate_reference : null,
+    };
+  }
 
   const reference = audit.parsed.reference?.trim() || null;
   let duplicateMatch: { id: string; reference: string | null; reason: "sha256" | "bank_reference" } | null = null;
