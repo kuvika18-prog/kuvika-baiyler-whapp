@@ -81,7 +81,7 @@ class SessionManager {
         continue;
       }
       try {
-        await this.connect(row.company_id);
+        await this.connect(row.company_id, false);
         logger.info({ companyId: row.company_id }, "Sessão WhatsApp restaurada");
       } catch (restoreError) {
         const message = restoreError instanceof Error ? restoreError.message : String(restoreError);
@@ -92,7 +92,7 @@ class SessionManager {
           for (let attempt = 1; attempt <= 18; attempt += 1) {
             await new Promise((resolve) => setTimeout(resolve, 5_000));
             try {
-              await this.connect(row.company_id);
+              await this.connect(row.company_id, false);
               logger.info({ companyId: row.company_id, attempt }, "Sessão WhatsApp restaurada após aguardar lease anterior");
               restored = true;
               break;
@@ -132,8 +132,24 @@ class SessionManager {
     }
   }
 
-  async connect(empresaId: string): Promise<SessionSnapshot> {
+  async connect(empresaId: string, explicitRequest = true): Promise<SessionSnapshot> {
     this.assertEmpresaId(empresaId);
+
+    if (explicitRequest) {
+      await supabase.from("whatsapp_connections").upsert({
+        company_id: empresaId,
+        requested_action: "connect",
+        action_requested_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      }, { onConflict: "company_id" }).throwOnError();
+    } else {
+      const { data: intent, error: intentError } = await supabase.from("whatsapp_connections")
+        .select("requested_action")
+        .eq("company_id", empresaId)
+        .maybeSingle();
+      if (intentError) throw new Error(`Falha ao consultar intenção WhatsApp: ${intentError.message}`);
+      if (intent?.requested_action === "disconnect") return this.getStatus(empresaId);
+    }
 
     const existing = this.sessions.get(empresaId);
     if (existing && !existing.intentionalClose &&
@@ -144,7 +160,7 @@ class SessionManager {
     const inFlight = this.startLocks.get(empresaId);
     if (inFlight) return inFlight;
 
-    const startPromise = this.startSession(empresaId);
+    const startPromise = this.startSession(empresaId, !explicitRequest);
     this.startLocks.set(empresaId, startPromise);
     try {
       return await startPromise;
@@ -153,14 +169,8 @@ class SessionManager {
     }
   }
 
-  private async startSession(empresaId: string): Promise<SessionSnapshot> {
-    // An explicit connect/reconnect request re-enables restoration for this tenant.
-    await supabase.from("whatsapp_connections").upsert({
-      company_id: empresaId,
-      requested_action: "connect",
-      action_requested_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    }, { onConflict: "company_id" }).throwOnError();
+  private async startSession(empresaId: string, preserveIntent = false): Promise<SessionSnapshot> {
+    // Explicit intent is recorded by connect(); automatic recovery preserves it.
 
     // Nunca deixar dois sockets vivos para a mesma empresa.
     const previous = this.sessions.get(empresaId);
@@ -176,6 +186,20 @@ class SessionManager {
     }
 
     const fencingToken = await acquireSessionLease(empresaId);
+    if (preserveIntent) {
+      const { data: intent, error: intentError } = await supabase.from("whatsapp_connections")
+        .select("requested_action")
+        .eq("company_id", empresaId)
+        .maybeSingle();
+      if (intentError) {
+        await releaseSessionLease(empresaId, fencingToken);
+        throw new Error(`Falha ao confirmar intenção WhatsApp: ${intentError.message}`);
+      }
+      if (intent?.requested_action === "disconnect") {
+        await releaseSessionLease(empresaId, fencingToken);
+        return this.getStatus(empresaId);
+      }
+    }
     const auth = await useSupabaseAuthState(supabase, empresaId);
     let version: [number, number, number];
     try {
@@ -381,7 +405,7 @@ class SessionManager {
 
     const inFlight = this.startLocks.get(empresaId);
     if (inFlight) await inFlight.catch(() => undefined);
-    const restart = this.startSession(empresaId);
+    const restart = this.startSession(empresaId, true);
     this.startLocks.set(empresaId, restart);
     try {
       await restart;
@@ -400,7 +424,7 @@ class SessionManager {
     managed.reconnectTimer = setTimeout(() => {
       managed.reconnectTimer = null;
       if (managed.intentionalClose || this.sessions.get(empresaId) !== managed) return;
-      void this.connect(empresaId).then(() => {
+      void this.connect(empresaId, false).then(() => {
         logger.info({ empresaId, attempt: managed.reconnectAttempts }, "Reconexão WhatsApp automática iniciada");
       }).catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
