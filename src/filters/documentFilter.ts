@@ -9,6 +9,21 @@ export interface DocumentFilterResult extends DocumentClassificationResult {
   text: string;
   keywordCount: number;
 }
+
+/**
+ * Preserve the historical WhatsApp intake threshold: a readable PDF with
+ * several independent bank/payment anchors reaches forensics even when some
+ * transaction fields are absent. The forensic engine, not intake triage,
+ * decides whether it is valid, fraudulent or needs review.
+ */
+export function shouldRouteToForensics(result: DocumentFilterResult): boolean {
+  if (result.classification === "PAYMENT_PROOF") return true;
+  if (result.classification !== "INCONCLUSIVE_DOCUMENT") return false;
+  return result.text.trim().length >= 20
+    && result.keywordCount >= 3
+    && (result.evidence.bankAnchor || result.evidence.multicaixaAnchor)
+    && !result.evidence.commercialDocumentMarker;
+}
 function normalizeForMatching(value: string): string {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase();
 }
