@@ -83,7 +83,7 @@ async function authorizeCompany(userId: string, companyId: string): Promise<{ ro
   // for older tenants while denying revoked links immediately.
   const { data: accountantLink, error: accountantLinkError } = await supabase
     .from("accountant_clients")
-    .select("accountant_user_id, status, profiles!accountant_clients_accountant_user_id_fkey(is_active)")
+    .select("accountant_user_id, status")
     .eq("accountant_user_id", userId)
     .eq("company_id", companyId)
     .eq("status", "active")
@@ -91,12 +91,28 @@ async function authorizeCompany(userId: string, companyId: string): Promise<{ ro
   if (accountantLinkError) {
     logger.error(
       { error: errorDetails(accountantLinkError), userId, companyId },
-      "Falha ao validar vínculo contabilístico",
+      "Falha ao consultar vínculo contabilístico",
     );
-    throw new Error("Não foi possível validar o vínculo do contabilista no Supabase.");
+    throw new Error("Não foi possível consultar o vínculo do contabilista no Supabase.");
   }
-  const profile = accountantLink?.profiles as { is_active?: boolean } | null;
-  return accountantLink && profile?.is_active !== false ? { role: "accountant" } : null;
+  if (!accountantLink) return null;
+
+  // Read the profile separately instead of relying on PostgREST's embedded
+  // relationship cache. This avoids PGRST200/schema-cache failures while
+  // preserving the active-profile check and the accountant/company boundary.
+  const { data: accountantProfile, error: accountantProfileError } = await supabase
+    .from("profiles")
+    .select("is_active")
+    .eq("id", accountantLink.accountant_user_id)
+    .maybeSingle();
+  if (accountantProfileError) {
+    logger.error(
+      { error: errorDetails(accountantProfileError), userId, companyId },
+      "Falha ao validar estado do perfil contabilístico",
+    );
+    throw new Error("Não foi possível validar o estado do contabilista no Supabase.");
+  }
+  return accountantProfile?.is_active === true ? { role: "accountant" } : null;
 }
 
 async function requireWhatsAppManager(userId: string, companyId: string): Promise<boolean> {
