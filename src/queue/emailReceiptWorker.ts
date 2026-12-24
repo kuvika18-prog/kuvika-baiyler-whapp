@@ -53,8 +53,23 @@ async function processEmailJob(job: EmailReceiptJob): Promise<void> {
   const buffer = Buffer.from(await file.arrayBuffer());
   const filtered = await filterBankPdf(buffer);
 
-  // Triage is deliberately before parse/audit/persist_email_receipt: these outcomes
-  // never create a receipts row and never enter the email quota accounting RPC.
+  // The inbound webhook's PAYMENT_PROOF triage is the explicit hand-off to forensics.
+  // Do not silently downgrade that hand-off merely because this second pass finds
+  // incomplete transaction fields: the forensic engine must record the evidence and
+  // decide whether the document is valid, suspicious, rejected or needs review.
+  const { data: intake, error: intakeError } = await supabase.from("inbound_email_attachments")
+    .select("triage_classification")
+    .eq("company_id", job.company_id)
+    .eq("email_id", job.email_id)
+    .eq("attachment_id", job.attachment_id)
+    .maybeSingle();
+  if (intakeError) throw new Error(`Could not read inbound triage hand-off: ${intakeError.message}`);
+  const wasRoutedToForensics = intake?.triage_classification === "PAYMENT_PROOF";
+  const hasReadableText = filtered.text.trim().length >= 20;
+
+  // A clearly non-financial document remains excluded. An unreadable PDF also
+  // remains inconclusive. But a readable PDF already routed as PAYMENT_PROOF
+  // must reach auditReceipt even when structural fields are incomplete.
   if (filtered.classification === "NON_FINANCIAL_DOCUMENT") {
     await markAttachment(job, "ignored_non_financial", null, null);
     console.info("[KUVIKA-EMAIL] Non-financial PDF ignored without receipt/quota", {
@@ -62,12 +77,17 @@ async function processEmailJob(job: EmailReceiptJob): Promise<void> {
     });
     return;
   }
-  if (filtered.classification === "INCONCLUSIVE_DOCUMENT") {
+  if (filtered.classification === "INCONCLUSIVE_DOCUMENT" && (!wasRoutedToForensics || !hasReadableText)) {
     await markAttachment(job, "inconclusive", null, filtered.reason);
     console.info("[KUVIKA-EMAIL] Inconclusive PDF retained in technical email history without receipt/quota", {
       companyId: job.company_id, emailId: job.email_id, attachmentId: job.attachment_id, reason: filtered.reason,
     });
     return;
+  }
+  if (filtered.classification === "INCONCLUSIVE_DOCUMENT" && wasRoutedToForensics) {
+    console.info("[KUVIKA-EMAIL] Preserving PAYMENT_PROOF hand-off; incomplete structure will be decided by forensic audit", {
+      companyId: job.company_id, emailId: job.email_id, attachmentId: job.attachment_id, reason: filtered.reason,
+    });
   }
 
   const extractedText = filtered.text;
