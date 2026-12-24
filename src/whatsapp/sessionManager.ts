@@ -376,7 +376,8 @@ class SessionManager {
     if (managed.reconnectTimer) clearTimeout(managed.reconnectTimer);
     managed.reconnectAttempts += 1;
     const delayMs = Math.min(60_000, 2_000 * 2 ** Math.min(managed.reconnectAttempts - 1, 5));
-    managed.status = "conectando";
+    // Keep the session marked disconnected so connect() starts a fresh socket.
+    managed.status = "desconectado";
     managed.reconnectTimer = setTimeout(() => {
       managed.reconnectTimer = null;
       if (managed.intentionalClose || this.sessions.get(empresaId) !== managed) return;
