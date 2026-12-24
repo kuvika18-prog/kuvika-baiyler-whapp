@@ -37,14 +37,45 @@ function compensationDecision(audit: AuditResult) {
   };
 }
 
-export async function persistReceipt(buffer: Buffer, context: ReceiptContext, audit: AuditResult, keywordCount: number): Promise<string> {
+export async function persistReceipt(
+  buffer: Buffer,
+  context: ReceiptContext,
+  audit: AuditResult,
+  keywordCount: number,
+): Promise<{ id: string; duplicate: boolean; duplicateReference: string | null }> {
   const { data: existing, error: lookupError } = await supabase.from("receipts")
     .select("id")
     .eq("company_id", context.empresaId)
     .eq("whatsapp_message_id", context.messageId)
     .maybeSingle();
   if (lookupError) throw new Error(`Falha ao verificar idempotência do comprovativo: ${lookupError.message}`);
-  if (existing?.id) return String(existing.id);
+  if (existing?.id) return { id: String(existing.id), duplicate: false, duplicateReference: null };
+
+  const reference = audit.parsed.reference?.trim() || null;
+  if (audit.sha256) {
+    const { data: duplicateByHash, error: hashLookupError } = await supabase.from("receipts")
+      .select("id,reference")
+      .eq("company_id", context.empresaId)
+      .eq("file_sha256", audit.sha256)
+      .maybeSingle();
+    if (hashLookupError) throw new Error(`Falha ao verificar duplicidade documental: ${hashLookupError.message}`);
+    if (duplicateByHash?.id) {
+      return { id: String(duplicateByHash.id), duplicate: true, duplicateReference: duplicateByHash.reference ?? reference };
+    }
+  }
+
+  if (reference) {
+    const { data: duplicateByReference, error: referenceLookupError } = await supabase.from("receipts")
+      .select("id,reference")
+      .eq("company_id", context.empresaId)
+      .eq("bank_code", audit.parsed.bankCode)
+      .eq("reference", reference)
+      .maybeSingle();
+    if (referenceLookupError) throw new Error(`Falha ao verificar referência bancária duplicada: ${referenceLookupError.message}`);
+    if (duplicateByReference?.id) {
+      return { id: String(duplicateByReference.id), duplicate: true, duplicateReference: duplicateByReference.reference ?? reference };
+    }
+  }
 
   const safeMessageId = context.messageId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120);
   const path = `${context.empresaId}/whatsapp/${safeMessageId}.pdf`;
@@ -132,13 +163,24 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
 
   if (error) {
     if (/duplicate key|unique constraint/i.test(error.message)) {
-      const { data: duplicate } = await supabase.from("receipts").select("id")
-        .eq("company_id", context.empresaId).eq("whatsapp_message_id", context.messageId).maybeSingle();
-      if (duplicate?.id) return String(duplicate.id);
-    } else {
-      const { error: cleanupError } = await supabase.storage.from(BUCKET).remove([path]);
-      if (cleanupError) console.error("[KUVIKA-STORAGE] Falha ao compensar upload após erro de DB", cleanupError);
+      const { data: duplicateByReference, error: duplicateLookupError } = reference
+        ? await supabase.from("receipts").select("id,reference")
+            .eq("company_id", context.empresaId)
+            .eq("bank_code", audit.parsed.bankCode)
+            .eq("reference", reference)
+            .maybeSingle()
+        : { data: null, error: null };
+      if (duplicateLookupError) {
+        console.error("[KUVIKA-RECEIPT] Falha ao resolver conflito de referência duplicada", duplicateLookupError);
+      }
+      if (duplicateByReference?.id) {
+        const { error: cleanupError } = await supabase.storage.from(BUCKET).remove([path]);
+        if (cleanupError) console.error("[KUVIKA-STORAGE] Falha ao remover cópia de comprovativo duplicado", cleanupError);
+        return { id: String(duplicateByReference.id), duplicate: true, duplicateReference: duplicateByReference.reference ?? reference };
+      }
     }
+    const { error: cleanupError } = await supabase.storage.from(BUCKET).remove([path]);
+    if (cleanupError) console.error("[KUVIKA-STORAGE] Falha ao compensar upload após erro de DB", cleanupError);
     throw new Error(`Falha ao registar comprovativo no Supabase: ${error.message}`);
   }
 
@@ -173,5 +215,5 @@ export async function persistReceipt(buffer: Buffer, context: ReceiptContext, au
       empresaId: context.empresaId, receiptId: data.id, error: activityError,
     });
   }
-  return String(data.id);
+  return { id: String(data.id), duplicate: false, duplicateReference: null };
 }
