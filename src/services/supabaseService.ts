@@ -57,6 +57,8 @@ export async function persistReceipt(
       .select("id,reference")
       .eq("company_id", context.empresaId)
       .eq("file_sha256", audit.sha256)
+      .order("created_at", { ascending: true })
+      .limit(1)
       .maybeSingle();
     if (hashLookupError) throw new Error(`Falha ao verificar duplicidade documental: ${hashLookupError.message}`);
     if (duplicateByHash?.id) {
