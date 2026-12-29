@@ -88,35 +88,29 @@ export async function sendReceiptCategoryPrompt(
   socket: WASocket,
   jid: string,
   receiptId: string,
-  companyId: string,
+  _companyId: string,
 ): Promise<void> {
-  const { data, error } = await supabase.from("receipt_categories")
-    .select("id,name,pgc_root_code,retention_enabled")
-    .eq("company_id", companyId).eq("is_active", true)
-    .order("sort_order", { ascending: true }).limit(30);
-  if (error) throw new Error("Não foi possível carregar as categorias da empresa: " + error.message);
-  const categories = data ?? [];
-  if (!categories.length) {
-    await sendHumanizedWhatsAppMessage(socket, jid, "Pode classificar este comprovativo no painel Kuvika. Ainda não existem categorias activas configuradas para a empresa.");
-    return;
-  }
-
-  const groups = Array.from({ length: Math.ceil(categories.length / 10) }, (_, index) => categories.slice(index * 10, index * 10 + 10));
-  for (let index = 0; index < groups.length; index += 1) {
-    const rows = groups[index]!.map((category) => ({
-      title: String(category.name).slice(0, 24),
-      description: "PGC " + category.pgc_root_code + (category.retention_enabled ? " · retenção configurada" : ""),
-      rowId: "kuvika:receipt-category:" + receiptId + ":" + category.id,
-    }));
-    await delay(1_000);
+  const rows = [
+    { title: "Produto", description: "Compra de mercadoria ou artigo", rowId: "kuvika:payment-nature:" + receiptId + ":produto" },
+    { title: "Serviço", description: "Prestação de serviços", rowId: "kuvika:payment-nature:" + receiptId + ":servico" },
+    { title: "Outro", description: "Pagamento diverso ou adiantamento", rowId: "kuvika:payment-nature:" + receiptId + ":outro" },
+  ];
+  try {
     await socket.sendMessage(jid, {
       listMessage: {
-        title: "Classificar comprovativo",
-        description: "Escolha a natureza do comprovativo " + receiptId.slice(0, 8) + " · lista " + (index + 1) + "/" + groups.length + ".",
-        buttonText: "Escolher categoria",
+        title: "Natureza do pagamento",
+        description: "Seleccione a natureza do pagamento do comprovativo " + receiptId.slice(0, 8) + ". Também pode responder com 1, 2 ou 3.",
+        buttonText: "Seleccionar natureza",
         listType: 1,
-        sections: [{ title: "Categorias da empresa", rows }],
+        sections: [{ title: "Tipo de operação", rows }],
       },
     } as any);
+  } catch (error) {
+    console.warn("[KUVIKA-WHATSAPP] Lista interactiva indisponível; a enviar opções numéricas", { receiptId, error });
+    await sendHumanizedWhatsAppMessage(
+      socket,
+      jid,
+      "Qual é a natureza deste pagamento?\n1 — Produto\n2 — Serviço\n3 — Outro\nResponda apenas com 1, 2 ou 3. Tem 15 minutos para escolher.",
+    );
   }
 }
