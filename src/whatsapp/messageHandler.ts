@@ -53,7 +53,7 @@ function getTextBody(message: unknown): string {
 }
 type PaymentNature = "produto" | "servico" | "outro";
 function parsePaymentNature(value: string): PaymentNature | null {
- const normalized = value.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").trim().toLowerCase();
+ const normalized = value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
  if (/^(1|produto|produtos|mercadoria|mercadorias|artigo|artigos)$/.test(normalized)) return "produto";
  if (/^(2|servico|servicos|prestacao de servicos)$/.test(normalized)) return "servico";
  if (/^(3|outro|outra|outros|diverso|diversos|adiantamento)$/.test(normalized)) return "outro";
