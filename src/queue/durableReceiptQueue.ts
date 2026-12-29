@@ -165,6 +165,9 @@ async function processJob(job: ReceiptJob): Promise<void> {
 
   // Let delivery errors bubble to the durable queue so the job is retried.
   await sendReceiptReply(socket, context, audit);
+  if (audit.status === "aprovado") {
+    await sendReceiptCategoryPrompt(socket, context.remoteJid, receiptId, context.empresaId);
+  }
   const { error: replyStatusError } = await supabase.from("receipts").update({
     whatsapp_reply_status: "sent",
     whatsapp_reply_error: null,
