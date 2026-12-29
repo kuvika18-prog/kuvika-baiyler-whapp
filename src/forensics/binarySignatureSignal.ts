@@ -1,6 +1,6 @@
 import type { Signal, SignalResult } from "./types.js";
 
-const BYTE_RANGE = /\/ByteRange\s*\[\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*\]/;
+const BYTE_RANGE = /\\/ByteRange\\s*\\[\\s*(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)\\s*\\]/;
 
 export const binarySignatureSignal: Signal = {
   id: "binary_signature",
@@ -18,8 +18,8 @@ export const binarySignatureSignal: Signal = {
         };
       }
       return {
-        id: this.id, passou: false, peso: 0, scoreRisco: 0,
-        evidencia: "O PDF não declara assinatura digital /ByteRange; a integridade da assinatura não pode ser avaliada.",
+        id: this.id, passou: false, peso: 1, scoreRisco: 0.01,
+        evidencia: "O PDF não declara assinatura digital /ByteRange; a assinatura criptográfica bancária não pode ser confirmada.",
         categoria: "assinatura",
       };
     }
@@ -42,9 +42,9 @@ export const binarySignatureSignal: Signal = {
       };
     }
 
-    // This pass is structural only. It deliberately does not claim CMS or bank trust.
+    // ByteRange integrity is structural only; CMS and bank trust remain unverified.
     return {
-      id: this.id, passou: true, peso: 0, scoreRisco: 0,
+      id: this.id, passou: false, peso: 1, scoreRisco: 0.01,
       evidencia: "ByteRange estruturalmente íntegro; CMS e cadeia de confiança bancária ainda não foram verificados criptograficamente.",
       categoria: "assinatura",
     };
