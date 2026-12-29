@@ -95,22 +95,29 @@ export async function sendReceiptCategoryPrompt(
     { title: "Serviço", description: "Prestação de serviços", rowId: "kuvika:payment-nature:" + receiptId + ":servico" },
     { title: "Outro", description: "Pagamento diverso ou adiantamento", rowId: "kuvika:payment-nature:" + receiptId + ":outro" },
   ];
+  let listSent = false;
   try {
     await socket.sendMessage(jid, {
       listMessage: {
         title: "Natureza do pagamento",
-        description: "Seleccione a natureza do pagamento do comprovativo " + receiptId.slice(0, 8) + ". Também pode responder com 1, 2 ou 3.",
+        description: "Seleccione a natureza do pagamento do comprovativo " + receiptId.slice(0, 8) + ".",
         buttonText: "Seleccionar natureza",
         listType: 1,
         sections: [{ title: "Tipo de operação", rows }],
       },
     } as any);
+    listSent = true;
   } catch (error) {
     console.warn("[KUVIKA-WHATSAPP] Lista interactiva indisponível; a enviar opções numéricas", { receiptId, error });
-    await sendHumanizedWhatsAppMessage(
-      socket,
-      jid,
-      "Qual é a natureza deste pagamento?\n1 — Produto\n2 — Serviço\n3 — Outro\nResponda apenas com 1, 2 ou 3. Tem 15 minutos para escolher.",
-    );
   }
+
+  // Send this short companion message even when the interactive list succeeds:
+  // some linked/MD clients silently hide listMessage without throwing.
+  await sendHumanizedWhatsAppMessage(
+    socket,
+    jid,
+    listSent
+      ? "Se a lista não aparecer, responda: 1 — Produto; 2 — Serviço; 3 — Outro. Tem 15 minutos para escolher."
+      : "Qual é a natureza deste pagamento?\n1 — Produto\n2 — Serviço\n3 — Outro\nResponda apenas com 1, 2 ou 3. Tem 15 minutos para escolher.",
+  );
 }
