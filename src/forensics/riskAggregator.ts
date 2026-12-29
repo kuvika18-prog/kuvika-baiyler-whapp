@@ -49,6 +49,13 @@ export function aggregateRisk(signals: SignalResult[], _transactionAt: string | 
   const scoreAutenticidade = Math.max(0, Math.min(100, Math.round(100 - rawRisk)));
 
   if (rawRisk > 60) return { status: "fraude", scoreAutenticidade, risco, signals };
+
+  const signature = signals.find((signal) => signal.id === "binary_signature");
+  const hasVerifiedBankSignature = signature?.passou === true &&
+    /CMS verificado e cadeia de confiança bancária validada/i.test(signature.evidencia);
+  if (signature && !hasVerifiedBankSignature) {
+    return { status: "revisao_manual", scoreAutenticidade, risco, signals };
+  }
   if (scoreAutenticidade !== 100) {
     return { status: "rejeitado", scoreAutenticidade, risco, signals };
   }
