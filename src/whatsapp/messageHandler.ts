@@ -44,12 +44,58 @@ function getImageCaption(message:unknown):string{
  const unwrapped=unwrapMessage(message);const image=asRecord(unwrapped?.imageMessage);
  return typeof image?.caption==="string"?image.caption:"";
 }
+function getTextBody(message: unknown): string {
+ const unwrapped = unwrapMessage(message);
+ const conversation = unwrapped?.conversation;
+ if (typeof conversation === "string") return conversation.trim();
+ const extended = asRecord(unwrapped?.extendedTextMessage);
+ return typeof extended?.text === "string" ? extended.text.trim() : "";
+}
+type PaymentNature = "produto" | "servico" | "outro";
+function parsePaymentNature(value: string): PaymentNature | null {
+ const normalized = value.normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").trim().toLowerCase();
+ if (/^(1|produto|produtos|mercadoria|mercadorias|artigo|artigos)$/.test(normalized)) return "produto";
+ if (/^(2|servico|servicos|prestacao de servicos)$/.test(normalized)) return "servico";
+ if (/^(3|outro|outra|outros|diverso|diversos|adiantamento)$/.test(normalized)) return "outro";
+ return null;
+}
+async function classifyPendingReceipt(companyId: string, remoteJid: string, receiptId: string, nature: PaymentNature): Promise<boolean> {
+ const cutoff = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+ const { data, error } = await supabase.from("receipts")
+  .update({ categoria_pagamento: nature, aguardando_classificacao: false })
+  .eq("id", receiptId).eq("company_id", companyId).eq("whatsapp_remote_jid", remoteJid)
+  .eq("aguardando_classificacao", true).gte("created_at", cutoff)
+  .in("status", ["confirmado", "aprovado"]).select("id").maybeSingle();
+ if (error) throw error;
+ return Boolean(data?.id);
+}
+function paymentNatureLabel(nature: PaymentNature): string {
+ return nature === "produto" ? "Produto" : nature === "servico" ? "Serviço" : "Outro";
+}
 export async function handleIncomingMessages(empresaId:string,socket:WASocket,messages:WAMessage[],type:string):Promise<void>{
  if(type!=="notify")return;
  for(const message of messages){
   const remoteJid=message.key.remoteJid;const messageId=message.key.id;
   if(!remoteJid||!messageId||message.key.fromMe===true||remoteJid==="status@broadcast"||remoteJid.endsWith("@g.us"))continue;
   const selectedRowId = getSelectedRowId(message.message);
+  if (selectedRowId?.startsWith("kuvika:payment-nature:")) {
+   const parts = selectedRowId.split(":");
+   const receiptId = parts[2] ?? "";
+   const nature = parts[3] as PaymentNature;
+   try {
+    if (!receiptId || !["produto", "servico", "outro"].includes(nature)) throw new Error("A opção seleccionada não é válida.");
+    const updated = await classifyPendingReceipt(empresaId, remoteJid, receiptId, nature);
+    if (!updated) {
+     await sendHumanizedWhatsAppMessage(socket, remoteJid, "O prazo de 15 minutos para classificar este comprovativo terminou ou a classificação já foi registada. Pode pedir ao departamento financeiro para actualizar o registo.");
+    } else {
+     await sendHumanizedWhatsAppMessage(socket, remoteJid, "Obrigado! Classificado como " + paymentNatureLabel(nature) + " e enviado ao nosso departamento financeiro.");
+    }
+   } catch (error) {
+    console.error("[KUVIKA-WHATSAPP] Falha ao guardar natureza do pagamento", { empresaId, messageId, selectedRowId, error });
+    await sendHumanizedWhatsAppMessage(socket, remoteJid, "Não foi possível guardar a classificação. Tente novamente ou contacte o departamento financeiro.");
+   }
+   continue;
+  }
   if (selectedRowId?.startsWith("kuvika:receipt-category:")) {
    const parts = selectedRowId.split(":");
    const receiptId = parts[2] ?? "";
@@ -72,6 +118,27 @@ export async function handleIncomingMessages(empresaId:string,socket:WASocket,me
    } catch (error) {
     console.error("[KUVIKA-WHATSAPP] Falha ao guardar categoria do comprovativo", { empresaId, messageId, selectedRowId, error });
     await sendHumanizedWhatsAppMessage(socket, remoteJid, "Não foi possível guardar esta categoria. Abra o painel Kuvika e seleccione a categoria directamente no comprovativo.");
+   }
+   continue;
+  }
+  const paymentNature = parsePaymentNature(getTextBody(message.message));
+  if (paymentNature) {
+   try {
+    const cutoff = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+    const { data: pending, error: pendingError } = await supabase.from("receipts")
+     .select("id").eq("company_id", empresaId).eq("whatsapp_remote_jid", remoteJid)
+     .eq("aguardando_classificacao", true).gte("created_at", cutoff)
+     .in("status", ["confirmado", "aprovado"])
+     .order("created_at", { ascending: false }).limit(1).maybeSingle();
+    if (pendingError) throw pendingError;
+    if (pending?.id) {
+     const updated = await classifyPendingReceipt(empresaId, remoteJid, String(pending.id), paymentNature);
+     if (updated) await sendHumanizedWhatsAppMessage(socket, remoteJid,
+      "Obrigado! Classificado como " + paymentNatureLabel(paymentNature) + " e enviado ao nosso departamento financeiro.");
+    }
+   } catch (error) {
+    console.error("[KUVIKA-WHATSAPP] Falha ao processar classificação por texto", { empresaId, messageId, error });
+    await sendHumanizedWhatsAppMessage(socket, remoteJid, "Não foi possível guardar a classificação. Tente novamente ou contacte o departamento financeiro.");
    }
    continue;
   }
