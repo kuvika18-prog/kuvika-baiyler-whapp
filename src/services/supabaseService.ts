@@ -5,7 +5,7 @@ const BUCKET = "kuvika-receipts";
 
 function isOrganizationPayer(value: string | null): boolean {
   if (!value) return false;
-  return /\\b(?:LDA|S\\.?\\s*A\\.?|LIMITADA|EMPRESA|INSTITUTO|MINIST[ÉE]RIO|ASSOCIA[CÇ][AÃ]O|COOPERATIVA|FUNDA[CÇ][AÃ]O|GRUPO|COM[ÉE]RCIO|SERVI[CÇ]OS)\\b/i.test(value);
+  return /\b(?:LDA|S\.?\s*A\\.?|LIMITADA|EMPRESA|INSTITUTO|MINIST[ÉE]RIO|ASSOCIA[CÇ][AÃ]O|COOPERATIVA|FUNDA[CÇ][AÃ]O|GRUPO|COM[ÉE]RCIO|SERVI[CÇ]OS)\b/i.test(value);
 }
 
 function addBusinessDays(value: string, days: number): string {
