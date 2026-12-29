@@ -1,6 +1,6 @@
 import type { Signal, SignalResult } from "./types.js";
 
-const BYTE_RANGE = /\\/ByteRange\\s*\\[\\s*(\\d+)\\s+(\\d+)\\s+(\\d+)\\s+(\\d+)\\s*\\]/;
+const BYTE_RANGE = /\/ByteRange\s*\[\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*\]/;
 
 export const binarySignatureSignal: Signal = {
   id: "binary_signature",
