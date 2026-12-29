@@ -9,7 +9,7 @@ const signal = (id: string, peso: number, scoreRisco: number, extra: Partial<Sig
   id, passou: scoreRisco === 0, peso, scoreRisco, evidencia: "test", ...extra,
 });
 const complete = (): SignalResult[] => [
-  signal("binary_signature", 0, 0, { passou: true, evidencia: "ByteRange estruturalmente íntegro; CMS e cadeia de confiança bancária ainda não foram verificados criptograficamente." }),
+  signal("binary_signature", 1, 0.01, { passou: false, evidencia: "ByteRange estruturalmente íntegro; CMS e cadeia de confiança bancária ainda não foram verificados criptograficamente." }),
   signal("pdf_structure", 0.8, 0),
   signal("pdf_content_stream", 0.45, 0),
   signal("angola_business_invariants", 0.9, 0),
@@ -22,15 +22,15 @@ test("veto always returns fraud with authenticity score 5", () => {
   assert.equal(result.scoreAutenticidade, 5);
 });
 
-test("a perfect structural score without CMS is automatically approved as an authentic document", () => {
+test("an unverified bank signature is penalized and stays in manual review", () => {
   const result = aggregateRisk(complete(), now.toISOString(), now);
-  assert.equal(result.scoreAutenticidade, 100);
-  assert.equal(result.status, "aprovado");
+  assert.equal(result.scoreAutenticidade, 99);
+  assert.equal(result.status, "revisao_manual");
 });
 
 test("a perfect score with trusted CMS signature is approved", () => {
   const signals = complete().map((item) => item.id === "binary_signature"
-    ? { ...item, evidencia: "ByteRange estruturalmente íntegro; CMS verificado e cadeia de confiança bancária validada." }
+    ? { ...item, passou: true, peso: 0, scoreRisco: 0, evidencia: "ByteRange estruturalmente íntegro; CMS verificado e cadeia de confiança bancária validada." }
     : item);
   const result = aggregateRisk(signals, now.toISOString(), now);
   assert.equal(result.scoreAutenticidade, 100);
