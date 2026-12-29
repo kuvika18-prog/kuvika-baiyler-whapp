@@ -3,6 +3,11 @@ import type { AuditResult, ReceiptContext } from "../types/receipt.js";
 
 const BUCKET = "kuvika-receipts";
 
+function isOrganizationPayer(value: string | null): boolean {
+  if (!value) return false;
+  return /\\b(?:LDA|S\\.?\\s*A\\.?|LIMITADA|EMPRESA|INSTITUTO|MINIST[ÉE]RIO|ASSOCIA[CÇ][AÃ]O|COOPERATIVA|FUNDA[CÇ][AÃ]O|GRUPO|COM[ÉE]RCIO|SERVI[CÇ]OS)\\b/i.test(value);
+}
+
 function addBusinessDays(value: string, days: number): string {
   const date = new Date(value);
   let added = 0;
@@ -178,8 +183,11 @@ export async function persistReceipt(
     beneficiary_name: audit.parsed.beneficiaryName,
     receipt_payer_name: audit.parsed.receiptPayerName,
     whatsapp_sender_name: context.pushName,
-    originator_name: audit.parsed.receiptPayerName,
+    originator_name: audit.parsed.receiptPayerName ?? audit.parsed.originatorName,
     originator_phone: audit.parsed.originatorPhone,
+    categoria_pagamento: null,
+    aguardando_classificacao: !isDuplicate && audit.status === "aprovado",
+    is_organizacao: isOrganizationPayer(audit.parsed.receiptPayerName ?? audit.parsed.originatorName ?? context.pushName),
   }).select("id").single();
 
   if (error) {
@@ -203,6 +211,20 @@ export async function persistReceipt(
     const { error: cleanupError } = await supabase.storage.from(BUCKET).remove([path]);
     if (cleanupError) console.error("[KUVIKA-STORAGE] Falha ao compensar upload após erro de DB", cleanupError);
     throw new Error(`Falha ao registar comprovativo no Supabase: ${error.message}`);
+  }
+
+  if (!isDuplicate && audit.status === "aprovado") {
+    const { error: previousPendingError } = await supabase.from("receipts")
+      .update({ aguardando_classificacao: false })
+      .eq("company_id", context.empresaId)
+      .eq("whatsapp_remote_jid", context.remoteJid)
+      .eq("aguardando_classificacao", true)
+      .neq("id", data.id);
+    if (previousPendingError) {
+      console.error("[KUVIKA-RECEIPT] Não foi possível encerrar a classificação pendente anterior", {
+        empresaId: context.empresaId, receiptId: data.id, error: previousPendingError,
+      });
+    }
   }
 
   const eventType = isDuplicate ? "receipt_duplicate"
