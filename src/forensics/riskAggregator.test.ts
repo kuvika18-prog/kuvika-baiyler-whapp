@@ -37,10 +37,14 @@ test("a perfect score with trusted CMS signature is approved", () => {
   assert.equal(result.status, "aprovado");
 });
 
-test("a score below 100 never auto-approves", () => {
-  const signals = complete().map((item) => item.id === "pdf_structure"
-    ? { ...item, passou: false, peso: 0.1, scoreRisco: 0.1 }
-    : item);
+test("a score below 100 with a verified signature never auto-approves", () => {
+  const signals = complete().map((item) => {
+    if (item.id === "binary_signature") {
+      return { ...item, passou: true, peso: 0, scoreRisco: 0, evidencia: "ByteRange estruturalmente íntegro; CMS verificado e cadeia de confiança bancária validada." };
+    }
+    if (item.id === "pdf_structure") return { ...item, passou: false, peso: 0.1, scoreRisco: 0.1 };
+    return item;
+  });
   const result = aggregateRisk(signals, now.toISOString(), now);
   assert.equal(result.status, "rejeitado");
 });
@@ -58,15 +62,16 @@ test("a receipt older than 48 hours is rejected immediately", () => {
   assert.equal(result.decisionReason, "Comprovativo emitido há mais de 48 horas");
 });
 
-test("a receipt exactly 48 hours old remains eligible", () => {
+test("a receipt exactly 48 hours old remains time-eligible but requires signature review", () => {
   const boundary = new Date(now.getTime() - 48 * 60 * 60 * 1000).toISOString();
   const result = aggregateRisk(complete(), boundary, now);
-  assert.equal(result.status, "aprovado");
+  assert.equal(result.status, "revisao_manual");
+  assert.equal(result.decisionReason, undefined);
 });
 
-test("missing operation date does not block document authenticity approval", () => {
+test("missing operation date does not bypass bank signature review", () => {
   const result = aggregateRisk(complete(), null, now);
-  assert.equal(result.status, "aprovado");
+  assert.equal(result.status, "revisao_manual");
 });
 
 test("risk above 60 is automatically rejected as fraud", () => {
@@ -95,7 +100,7 @@ test("ByteRange that excludes trailing bytes vetoes the document", async () => {
   assert.match(result.evidencia, /Modificação binária detetada/);
 });
 
-test("ByteRange alone passes structural inspection but not bank authentication", async () => {
+test("ByteRange alone is not bank authentication", async () => {
   const buffer = Buffer.alloc(100, 0x20);
   buffer.write("/ByteRange [0 10 20 80]", 0, "latin1");
   const ctx = {
@@ -105,6 +110,8 @@ test("ByteRange alone passes structural inspection but not bank authentication",
     sha256: "0".repeat(64), supabase: {} as AuditContext["supabase"], assinaturaIntegra: false,
   } satisfies AuditContext;
   const result = await binarySignatureSignal.run(ctx);
-  assert.equal(result.passou, true);
+  assert.equal(result.passou, false);
+  assert.equal(result.peso, 1);
+  assert.equal(result.scoreRisco, 0.01);
   assert.match(result.evidencia, /CMS e cadeia de confiança bancária ainda não foram verificados/);
 });
